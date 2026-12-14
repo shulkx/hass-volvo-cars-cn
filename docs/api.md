@@ -1,0 +1,129 @@
+# 国内后端接口总览
+
+适用范围：国内「沃尔沃汽车」App 账号。实测车辆是一辆燃油车，用的是 Sensus 车机，时间 2026-12-14。安卓车机（AAOS）车型的接口可能不同，还没有验证。
+
+字段号来自实测解码。第 1 阶段会按官方 App 里的 protobuf 定义整理出本集成自己的 proto 文件，并和这里逐一核对。
+
+## 主机
+
+| 用途 | 主机 | 协议 |
+|---|---|---|
+| 账号登录、刷新令牌、车辆列表 | `apigateway.digitalvolvo.com` | HTTPS REST |
+| 车辆状态与车控指令 | `cepmobtoken.prod.c3.volvocars.com.cn:443` | gRPC（HTTP/2） |
+| 车辆位置、行车日志 | `cepmobtoken.lbs.prod.c3.volvocars.com.cn:443` | gRPC 与 HTTPS REST |
+| 云端配置 | `cnepmob.volvocars.com` | 不要用：按请求来源 IP 返回区域，从国内服务器请求会拿到韩国、美国区的地址 |
+
+## 鉴权与会话
+
+- gRPC 每次调用都带两个 metadata：`authorization: Bearer <token>` 和 `vin: <VIN>`。
+- 账号体系（IAM）对每个「用户 + appId」只保留一个会话。原生 App 的 appId 是 `267`。
+  - 集成用账号密码走 `POST /app/iam/api/v1/auth` 登录，占用的正是这个会话，所以会和手机 App 互相顶号。
+  - 手机上重新登录，会吊销集成手里的 refreshToken（`/app/iam/api/v1/refreshToken` 返回 HTTP 424，正文 `code: 401`）。
+  - 集成用密码重新登录，也会把手机 App 顶下线。
+
+## 消息的公共结构
+
+状态服务的回包都是同一个形状：
+
+| 字段 | 含义 |
+|---|---|
+| 1 | 推送 ID（UUID）。只在服务端主动推送的消息里出现，主动读取得到的快照里没有。它和指令 ID 不是同一个值。 |
+| 2 | VIN |
+| 3 | 数据。数据里的字段 1 是车辆上报这份数据的时间（`{1: 秒, 2: 纳秒}`） |
+
+注意：有的第三方 proto 定义把 `vin` 标成字段 1，这和实测不符。实测字段 2 才是 VIN，字段 1 是推送 ID。
+
+## 状态服务
+
+请求体都是 `{2: VIN}`。除特别注明的以外，都是服务端流：连上后立刻收到一条快照，之后数据有变化时服务端会继续推送。服务端每 120 秒正常结束一次流（2026-12-14 实测）。
+
+| 方法 | 数据（字段号） | 说明 |
+|---|---|---|
+| `services.vehiclestates.exterior.ExteriorService/GetExterior` | 中控锁 2（1 开 / 2 锁）；四门 3–6；四窗 7–10；引擎盖 11；尾门 12；油箱盖 13；天窗 14；防盗警报 15（1 正常 / 2 触发） | 车门车窗的取值：1 开、2 关、3 半开。实测车辆不发送油箱盖字段 |
+| `services.vehiclestates.fuel.FuelService/GetFuel` | 续航公里 2；平均油耗 3；油量 4；续航英里 5 | |
+| `services.vehiclestates.odometer.OdometerService/GetOdometer` | 总里程（米）2；小计里程 A/B 3/4；平均速度 5 | 字段 6–8 不发 |
+| `services.vehiclestates.availability.AvailabilityService/GetAvailability` | 在线状态 3；不可用原因 4；使用模式 5 | 使用模式枚举：ABANDONED / INACTIVE / CONVENIENCE / ACTIVE / DRIVING / ENGINE_ON / ENGINE_OFF，实测熄火时为 7（ENGINE_OFF） |
+| `services.vehiclestates.engineremotestart.EngineRemoteStartService/GetEngineRemoteStart` | 发动机运行状态 2；错误 3；开始 / 结束时间 4/5 | |
+| `services.vehiclestates.precleaning.PreCleaningService/GetPreCleaning` | 运行状态 6（1 运行 / 2 关闭 / 3 等待）；启动原因 7（1 远程 / 2 车内手动）；开始 4；预计结束 5；剩余分钟 11；错误 13 | 不发 AQI（9）和 PM2.5（10）。从没运行过时数据为空；运行过一次以后，一直返回最后一个周期 |
+| `services.vehiclestates.health.HealthService/GetHealth` | 距保养小时 2、天数 3、公里 4；各类液位和灯光警告 5–13 | 不发胎压 kPa（39–42）、灯光警告、12 V 电池警告 |
+| `services.vehiclestates.health.HealthService/GetLatestHealth` | 同上 | 一元调用 |
+| `services.vehiclestates.battery.BatteryService/GetBattery` | — | 汽油车为空 |
+| `services.vehiclestates.parkingclimatization.ParkingClimatizationService/GetParkingClimatization` | 驻车空调状态 2 | 实测车辆不支持远程空调 |
+| `dtlinternet.DtlInternetService/StreamLastKnownLocations`（位置主机，请求 `{1: VIN}`） | 经度 2、纬度 3 | 坐标是 GCJ-02，集成里转换成 WGS84 |
+| `voc_subscriptions.VocSubscriptions/GetPremiumSubscription`（请求 `{1: VIN}`） | 订阅类型、起止日期 | 一元调用 |
+
+国内没有部署（返回 gRPC 12，消息 `RNF`）：
+
+- `chronos.services.v1.ParkingClimateTimerService`
+- `weather.WeatherService`
+- `senpai.SenpaiService/SendPoi`
+
+返回空数据：
+
+- `ota_mobcache.OtaDiscoveryService/GetSoftwareInfo`
+- `ota_mobcache.SchedulerService/GetSchedule`
+
+## 车控指令
+
+服务 `invocation.InvocationService`，都是服务端流。
+
+| 方法 | 请求体 |
+|---|---|
+| `Lock` / `Unlock` / `HonkFlash` / `WindowControl` / `TailgateControl` / `SunroofControl` / `EngineStart` | 头部都是 `{1: {1: VIN}}`，其余字段见官方 App 的 invocation 定义 |
+| `UpdateStatus` | `{1: {1: VIN}}`。让车立刻上报一次状态 |
+| `PreCleaning` | `{1: {1: VIN}, 2: true 启动 / false 停止}` |
+| `ClimatizationStart` / `ClimatizationStop` | 实测车辆返回 gRPC 9「Remote climate start is not supported by car」 |
+
+回包是 `{1: {1: 指令 ID, 2: VIN, 3: 状态, 4: 状态文字, 5: 毫秒时间戳}}`。状态取值如下：
+
+| 值 | 名称 | 含义 |
+|---|---|---|
+| 0 | UNKNOWN_ERROR | 未知错误。proto3 不发送 0，所以缺省就是这个值 |
+| 1 | SENT | 已发出，进行中 |
+| 2 | CAR_OFFLINE | 车辆离线 |
+| 4 | DELIVERED | 已送达车辆，进行中（状态文字为 `DELIVERED_TO_VEHICLE`） |
+| 5 | DELIVERY_TIMEOUT | 送达超时 |
+| 6 | SUCCESS | 成功 |
+| 7 | RESPONSE_TIMEOUT | 车辆响应超时 |
+| 8 | UNKNOWN_CAR_ERROR | 车端未知错误 |
+| 9 | NOT_ALLOWED_PRIVACY_ENABLED | 车辆开启了隐私模式 |
+| 10 | NOT_ALLOWED_WRONG_USAGE_MODE | 当前使用模式不允许 |
+| 11 | INVOCATION_SPECIFIC_ERROR | 指令相关错误。上锁时表示有车门开着 |
+| 12 | NOT_ALLOWED_CONFLICTING_INVOCATION | 与正在执行的指令冲突 |
+
+一次指令的流程是 SENT → DELIVERED → 最终状态，收到最终状态后服务端立刻结束这条流。实测耗时：
+
+| 指令 | SENT → DELIVERED | → SUCCESS | 合计 |
+|---|---|---|---|
+| UpdateStatus | 5.2 s | 8.0 s | 13.5 s |
+| 空气净化启动（第一次） | 4.0 s | 6.0 s | 10.0 s |
+| 空气净化启动（第二次） | 1.3 s | 2.0 s | 3.5 s |
+| 空气净化停止 | 1.7–4.2 s | 5.0–6.1 s | 7.8–9.5 s |
+
+## 行车日志（REST）
+
+```
+GET https://cepmobtoken.lbs.prod.c3.volvocars.com.cn/journallog-trip-api/vehicles/{vin}/trips?quantity=N&tripsWithoutLocations=INCLUDE
+Authorization: Bearer <token>
+```
+
+回包结构：
+
+```
+{trips: [{id, category, name, userNotes,
+          tripDetails: [{distance（米）, fuelConsumption（升）,
+                         startOdometer / endOdometer（米）, startTime / endTime（毫秒）,
+                         startPosition / endPosition {lat, lon, city, region, streetAddress, …}}]}]}
+```
+
+App 运行时从云端配置的 `c3Lbs.url` 取这个地址。但云端配置按来源 IP 返回区域，不可靠，所以集成里直接写死国内位置主机。
+
+## 常见 gRPC 状态
+
+| 状态 | 场景 | 处理 |
+|---|---|---|
+| 0 OK，流存活 120 秒后结束 | 状态流的正常结束 | 立刻重开 |
+| 1 CANCELLED，消息 `RST_STREAM closed stream. HTTP/2 error code: INTERNAL_ERROR` | 网关重置了这条流（实测在第 46 秒出现过一次） | 稍等后重开。官方 App 对 CANCELLED 不重开，我们要重开 |
+| 9 FAILED_PRECONDITION | 车辆不支持这个功能 | 不再重试，隐藏或禁用对应实体 |
+| 12 UNIMPLEMENTED（`RNF`） | 国内没有部署 | 不再重试 |
+| 16 UNAUTHENTICATED | 令牌失效 | 刷新令牌后重连 |
