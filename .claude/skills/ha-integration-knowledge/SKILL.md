@@ -79,4 +79,4 @@ Template scale file: https://github.com/home-assistant/core/blob/e671057c7214c8c
 - "Thin wrapper": protocol code (auth, gRPC channels, status streams, commands, protobuf) lives in `custom_components/volvo_cars_cn/api/` and must not import `homeassistant`, so it can move to its own PyPI library (see `docs/design.md`).
 - Follow `docs/design.md` for streams, commands and channel handling, and `CLAUDE.md` for the public/private split and safety rules.
 - Home Assistant loads `translations/<lang>.json` for custom integrations; keep `strings.json`, `translations/en.json` and `translations/zh-Hans.json` in sync.
-- Home Assistant test fixtures do not run on Windows; Home Assistant dependent tests are verified in CI.
+- Home Assistant test fixtures do not run on Windows out of the box (pytest-socket blocks the event loop's socketpair). Use the local workaround described in `local/CLAUDE.md` when it is available; otherwise rely on CI.

@@ -65,7 +65,7 @@
 
 - 接口层和流逻辑写成不依赖 HA 的纯单元测试（用假的 `grpc.aio` 流），Windows 上也能直接跑。
 - 用到 HA 的测试用 `pytest-homeassistant-custom-component`，在 CI（Linux）上跑。
-- Windows 上跑不了真正的 HA 测试夹具：HA 的事件循环要建 socketpair，被 pytest-socket 拦下。
+- Windows 上 HA 测试夹具默认跑不起来：HA 的事件循环要建 socketpair，被 pytest-socket 拦下。本机要用补丁才能跑（见 `local/CLAUDE.md`）；没有补丁时以 CI 结果为准。
 
 ## 安全规则
 

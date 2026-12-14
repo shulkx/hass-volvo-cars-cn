@@ -49,5 +49,5 @@ The commands in §4 are written for the Home Assistant core repository. Here:
 - **hassfest**: CI runs `home-assistant/actions/hassfest`. Locally, if Docker is available: `docker run --rm -v "$PWD/custom_components:/github/workspace/custom_components" ghcr.io/home-assistant/hassfest`. Otherwise report the CI result, or mark the check unverified.
 - **HACS validation**: CI runs `hacs/action` with `category: integration`.
 - **strict-typing**: `mypy --strict custom_components/volvo_cars_cn`.
-- **test-coverage**: `pytest --cov=custom_components.volvo_cars_cn --cov-report=term-missing`. Report each module not strictly above 95%. Home Assistant test fixtures do not run on Windows, so use the CI coverage report for Home Assistant dependent modules.
+- **test-coverage**: `pytest --cov=custom_components.volvo_cars_cn --cov-report=term-missing`. Report each module not strictly above 95%. On Windows, run the Home Assistant dependent tests with the local workaround described in `local/CLAUDE.md`, or use the CI coverage report.
 - **brands**: check the current brand requirement for custom integrations in the developer docs; mark it unverified when unclear.
