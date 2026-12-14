@@ -1,0 +1,30 @@
+// Fuel amount, range and consumption.
+//
+// Service: services.vehiclestates.fuel.FuelService/GetFuel
+// (server streaming).
+
+syntax = "proto3";
+
+package volvo_cars_cn.vehiclestates.fuel;
+
+import "volvo_cars_cn/api/proto/timestamp.proto";
+
+message Fuel {
+  volvo_cars_cn.common.Timestamp timestamp = 1;
+  uint32 distance_to_empty_km = 2;
+  double average_fuel_consumption_liters_per_100_km = 3;
+  float fuel_amount_liters = 4;
+  uint32 distance_to_empty_miles = 5;
+  double average_fuel_consumption_liters_per_100_km_automatic = 6;
+}
+
+message GetFuelRequest {
+  string id = 1;
+  string vin = 2;
+}
+
+message GetFuelResponse {
+  string id = 1;
+  string vin = 2;
+  Fuel fuel = 3;
+}

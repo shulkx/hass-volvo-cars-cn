@@ -2,7 +2,7 @@
 
 适用范围：国内「沃尔沃汽车」App 账号。实测车辆是一辆燃油车，用的是 Sensus 车机，时间 2026-12-14。安卓车机（AAOS）车型的接口可能不同，还没有验证。
 
-字段号来自实测解码。第 1 阶段会按官方 App 里的 protobuf 定义整理出本集成自己的 proto 文件，并和这里逐一核对。
+字段号来自实测解码，2026-12-15 已和官方 App 的 protobuf 定义逐一核对，两边一致。App 的定义里有、实测没有见到的字段，下面标为「定义里有」。本集成的 proto 文件在 `custom_components/volvo_cars_cn/api/proto/`。
 
 ## 主机
 
@@ -16,10 +16,37 @@
 ## 鉴权与会话
 
 - gRPC 每次调用都带两个 metadata：`authorization: Bearer <token>` 和 `vin: <VIN>`。
+  - 令牌用登录回包里的 `globalAccessToken`（JWT），和官方 App 一样。
+  - App 在 JWT 的 `exp` 前 30 秒内刷新令牌。
 - 账号体系（IAM）对每个「用户 + appId」只保留一个会话。原生 App 的 appId 是 `267`。
   - 集成用账号密码走 `POST /app/iam/api/v1/auth` 登录，占用的正是这个会话，所以会和手机 App 互相顶号。
   - 手机上重新登录，会吊销集成手里的 refreshToken（`/app/iam/api/v1/refreshToken` 返回 HTTP 424，正文 `code: 401`）。
   - 集成用密码重新登录，也会把手机 App 顶下线。
+
+### 账号接口（`apigateway.digitalvolvo.com`）
+
+按官方 App 的实现整理。登录还没有实测。
+
+| 用途 | 请求 |
+|---|---|
+| 登录 | `POST /app/iam/api/v1/auth`，JSON `{"authType": "password", "phoneNumber": "0086<手机号>", "password": "<密码>"}` |
+| 刷新令牌 | `GET /app/iam/api/v1/refreshToken?refreshToken=<refreshToken>` |
+
+- 回包是 `{code, success, message, data}`。成功时 `success` 为 true（没有这个字段时看 `code` 是不是 200 或 0）。
+- `data` 里有 `accessToken`、`refreshToken`、`globalAccessToken`、`expiresIn` 等。
+- 每个请求都带这些请求头：
+  - `X-Ca-Timestamp`（毫秒）、`X-Ca-Version: 1.0`、`platform: android`、`apikey: volvoKey`；
+  - `Content-Type` 和 `Accept` 都是 `application/json; charset=utf-8`；
+  - 签名头 `v587sign`，见下。
+
+签名用华为云 API 网关（APIG）的 SDK-HMAC-SHA256 方案：
+
+- 先补上 `X-Sdk-Date`（UTC，`YYYYMMDDTHHMMSSZ`）、`host`、`x-sdk-content-sha256: UNSIGNED-PAYLOAD`；有正文时再补 `content-length`。
+- 所有请求头都参与签名，名字转小写后排序。
+- 规范请求依次是：方法、路径（结尾补 `/`）、按键排序并编码的查询串、各请求头 `名:值`、签名头列表、`UNSIGNED-PAYLOAD`（不对正文做哈希）。
+- 待签字符串是 `SDK-HMAC-SHA256`、`X-Sdk-Date` 和规范请求的 SHA-256 十六进制串，用换行连接；用 AppSecret 做 HMAC-SHA256。
+- 结果放进 `v587sign: SDK-HMAC-SHA256 Access=<AppKey>, SignedHeaders=<...>, Signature=<...>`。
+- AppKey 和 AppSecret 是 App 内置的常量（App 配置里的 prod 环境），每个安装包里都一样，不属于用户的凭据。集成里直接用这两个值，见 `api/auth.py`。
 
 ## 消息的公共结构
 
@@ -31,25 +58,25 @@
 | 2 | VIN |
 | 3 | 数据。数据里的字段 1 是车辆上报这份数据的时间（`{1: 秒, 2: 纳秒}`） |
 
-注意：有的第三方 proto 定义把 `vin` 标成字段 1，这和实测不符。实测字段 2 才是 VIN，字段 1 是推送 ID。
+注意：有的第三方 proto 定义把 `vin` 标成字段 1，这和实测不符。实测字段 2 才是 VIN，字段 1 是推送 ID，官方 App 的定义也是这样。
 
 ## 状态服务
 
-请求体都是 `{2: VIN}`。除特别注明的以外，都是服务端流：连上后立刻收到一条快照，之后数据有变化时服务端会继续推送。服务端每 120 秒正常结束一次流（2026-12-14 实测）。
+请求体都是 `{2: VIN}`（定义里还有字段 1 `id`，留空即可）。除特别注明的以外，都是服务端流：连上后立刻收到一条快照，之后数据有变化时服务端会继续推送。服务端每 120 秒正常结束一次流（2026-12-14 实测）。
 
 | 方法 | 数据（字段号） | 说明 |
 |---|---|---|
-| `services.vehiclestates.exterior.ExteriorService/GetExterior` | 中控锁 2（1 开 / 2 锁）；四门 3–6；四窗 7–10；引擎盖 11；尾门 12；油箱盖 13；天窗 14；防盗警报 15（1 正常 / 2 触发） | 车门车窗的取值：1 开、2 关、3 半开。实测车辆不发送油箱盖字段 |
-| `services.vehiclestates.fuel.FuelService/GetFuel` | 续航公里 2；平均油耗 3；油量 4；续航英里 5 | |
-| `services.vehiclestates.odometer.OdometerService/GetOdometer` | 总里程（米）2；小计里程 A/B 3/4；平均速度 5 | 字段 6–8 不发 |
-| `services.vehiclestates.availability.AvailabilityService/GetAvailability` | 在线状态 3；不可用原因 4；使用模式 5 | 使用模式枚举：ABANDONED / INACTIVE / CONVENIENCE / ACTIVE / DRIVING / ENGINE_ON / ENGINE_OFF，实测熄火时为 7（ENGINE_OFF） |
-| `services.vehiclestates.engineremotestart.EngineRemoteStartService/GetEngineRemoteStart` | 发动机运行状态 2；错误 3；开始 / 结束时间 4/5 | |
-| `services.vehiclestates.precleaning.PreCleaningService/GetPreCleaning` | 运行状态 6（1 运行 / 2 关闭 / 3 等待）；启动原因 7（1 远程 / 2 车内手动）；开始 4；预计结束 5；剩余分钟 11；错误 13 | 不发 AQI（9）和 PM2.5（10）。从没运行过时数据为空；运行过一次以后，一直返回最后一个周期 |
-| `services.vehiclestates.health.HealthService/GetHealth` | 距保养小时 2、天数 3、公里 4；各类液位和灯光警告 5–13 | 不发胎压 kPa（39–42）、灯光警告、12 V 电池警告 |
-| `services.vehiclestates.health.HealthService/GetLatestHealth` | 同上 | 一元调用 |
+| `services.vehiclestates.exterior.ExteriorService/GetExterior` | 中控锁 2（1 开 / 2 锁）；四门 3–6；四窗 7–10；引擎盖 11；尾门 12；油箱盖 13；天窗 14；防盗警报 15（1 正常 / 2 触发）；尾门锁 16（定义里有） | 车门车窗的取值：1 开、2 关、3 半开。实测车辆不发送油箱盖字段 |
+| `services.vehiclestates.fuel.FuelService/GetFuel` | 续航公里 2；平均油耗 3；油量 4；续航英里 5；自动清零的平均油耗 6（定义里有） | |
+| `services.vehiclestates.odometer.OdometerService/GetOdometer` | 总里程（米）2；小计里程 A/B 3/4；平均速度 5 | 字段 6–8 不发（定义里是自动清零的平均速度、充电后里程、充电后平均速度） |
+| `services.vehiclestates.availability.AvailabilityService/GetAvailability` | 在线状态 3；不可用原因 4；使用模式 5 | 没有字段 2。使用模式枚举：ABANDONED / INACTIVE / CONVENIENCE / ACTIVE / DRIVING / ENGINE_ON / ENGINE_OFF，实测熄火时为 7（ENGINE_OFF） |
+| `services.vehiclestates.engineremotestart.EngineRemoteStartService/GetEngineRemoteStart` | 发动机运行状态 2（1 关 / 2 启动中 / 3 运行 / 4 停止中）；错误 3；开始 / 结束时间 4/5 | 错误取值 0–16，例如 2 车没锁、3 钥匙在车内、4 车门开着、5 引擎盖开着 |
+| `services.vehiclestates.precleaning.PreCleaningService/GetPreCleaning` | 运行状态 6（1 运行 / 2 关闭 / 3 等待）；启动原因 7（1 远程 / 2 车内手动）；开始 4；预计结束 5；剩余分钟 11；错误 13（1 一般错误 / 2 被中断）。定义里还有：上个周期完成 2、测量时间 3、上个周期有效 8 | 不发 AQI（9）和 PM2.5（10）。没有字段 12。从没运行过时数据为空；运行过一次以后，一直返回最后一个周期 |
+| `services.vehiclestates.health.HealthService/GetHealth` | 距保养小时 2、天数 3、公里 4；保养提醒 5；制动液 6、冷却液 7、机油 8；四轮胎压警告 9–12；玻璃水 13；灯光警告 14–28 和 30–37（没有 29）；12 V 电池警告 38；四轮胎压 kPa 39–42 | 服务端有这个流，但官方 App 的定义里没有，App 只用下面的一元调用。实测不发胎压 kPa、灯光警告、12 V 电池警告 |
+| `services.vehiclestates.health.HealthService/GetLatestHealth` | 同上 | 一元调用。官方 App 用的是这个 |
 | `services.vehiclestates.battery.BatteryService/GetBattery` | — | 汽油车为空 |
 | `services.vehiclestates.parkingclimatization.ParkingClimatizationService/GetParkingClimatization` | 驻车空调状态 2 | 实测车辆不支持远程空调 |
-| `dtlinternet.DtlInternetService/StreamLastKnownLocations`（位置主机，请求 `{1: VIN}`） | 经度 2、纬度 3 | 坐标是 GCJ-02，集成里转换成 WGS84 |
+| `dtlinternet.DtlInternetService/StreamLastKnownLocations`（位置主机，请求 `{1: VIN}`） | 经度 2、纬度 3。定义里还有：VIN 1；时间戳 4（uint64，单位未确认）；位置 5 `{1: 经度, 2: 纬度, 3: 时间}` | 坐标是 GCJ-02，集成里转换成 WGS84 |
 | `voc_subscriptions.VocSubscriptions/GetPremiumSubscription`（请求 `{1: VIN}`） | 订阅类型、起止日期 | 一元调用 |
 
 国内没有部署（返回 gRPC 12，消息 `RNF`）：
@@ -65,22 +92,31 @@
 
 ## 车控指令
 
-服务 `invocation.InvocationService`，都是服务端流。
+服务 `invocation.InvocationService`，都是服务端流。请求体的字段 1 都是头部 `{1: VIN}`，下表只列其余字段。除 UpdateStatus 和 PreCleaning 外，请求体按官方 App 的定义整理，还没有实测。
 
-| 方法 | 请求体 |
-|---|---|
-| `Lock` / `Unlock` / `HonkFlash` / `WindowControl` / `TailgateControl` / `SunroofControl` / `EngineStart` | 头部都是 `{1: {1: VIN}}`，其余字段见官方 App 的 invocation 定义 |
-| `UpdateStatus` | `{1: {1: VIN}}`。让车立刻上报一次状态 |
-| `PreCleaning` | `{1: {1: VIN}, 2: true 启动 / false 停止}` |
-| `ClimatizationStart` / `ClimatizationStop` | 实测车辆返回 gRPC 9「Remote climate start is not supported by car」 |
+| 方法 | 请求体其余字段 | 说明 |
+|---|---|---|
+| `Lock` | 2：上锁方式（0 普通 / 1 降低防护等级） | 回包字段 2 是上锁错误（1 有车门开着） |
+| `Unlock` | 2：解锁方式（0 默认 / 1 只开尾门） | 回包字段 2 是 uint64 时间，大于 0 时 App 会等门锁状态流显示已解锁 |
+| `HonkFlash` | 2：0 鸣笛加闪灯 / 1 只鸣笛 / 2 只闪灯 | |
+| `WindowControl` | 2：1 全开 / 2 全关 | |
+| `TailgateControl` | 2：1 打开 / 2 关闭 | |
+| `EngineStart` | 2：启动（bool）；3：运行分钟数（uint32） | 停止发动机是不是发 `start: false`，还没确认 |
+| `UpdateStatus` | 无 | 让车立刻上报一次状态 |
+| `PreCleaning` | 2：true 启动 / false 停止 | |
+| `ClimatizationStart` | 2：启动；3：车内温度（float，摄氏度）；4–7：右前、左前、右后、左后座椅加热；8：方向盘加热 | 加热档位 1 关、2–4 一到三档。实测车辆返回 gRPC 9「Remote climate start is not supported by car」 |
+| `ClimatizationStop` | 无 | 同上 |
 
-回包是 `{1: {1: 指令 ID, 2: VIN, 3: 状态, 4: 状态文字, 5: 毫秒时间戳}}`。状态取值如下：
+官方 App 的指令定义里没有 `SunroofControl`（App 只有「是否支持天窗控制」的标志），集成暂不实现天窗控制。
+
+回包是 `{1: {1: 指令 ID, 2: VIN, 3: 状态, 4: 状态文字, 5: 毫秒时间戳（uint64）}}`。状态取值如下：
 
 | 值 | 名称 | 含义 |
 |---|---|---|
 | 0 | UNKNOWN_ERROR | 未知错误。proto3 不发送 0，所以缺省就是这个值 |
 | 1 | SENT | 已发出，进行中 |
 | 2 | CAR_OFFLINE | 车辆离线 |
+| 3 | RETRYING | 重试中，进行中（实测没有见过） |
 | 4 | DELIVERED | 已送达车辆，进行中（状态文字为 `DELIVERED_TO_VEHICLE`） |
 | 5 | DELIVERY_TIMEOUT | 送达超时 |
 | 6 | SUCCESS | 成功 |

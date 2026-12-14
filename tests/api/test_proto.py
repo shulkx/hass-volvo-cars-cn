@@ -1,0 +1,211 @@
+"""Field numbers of the generated code against docs/api.md.
+
+Each test builds raw protobuf bytes by hand from the field numbers in
+docs/api.md (made-up values) and decodes them with the generated classes.
+"""
+
+from __future__ import annotations
+
+import struct
+
+from custom_components.volvo_cars_cn.api.proto import (
+    availability_pb2,
+    engine_remote_start_pb2,
+    exterior_pb2,
+    fuel_pb2,
+    health_pb2,
+    invocation_pb2,
+    location_pb2,
+    odometer_pb2,
+    pre_cleaning_pb2,
+)
+
+from .fakes import TEST_VIN
+
+
+def varint(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def f_varint(field: int, value: int) -> bytes:
+    return varint(field << 3) + varint(value)
+
+
+def f_bytes(field: int, value: bytes | str) -> bytes:
+    data = value.encode() if isinstance(value, str) else value
+    return varint(field << 3 | 2) + varint(len(data)) + data
+
+
+def f_double(field: int, value: float) -> bytes:
+    return varint(field << 3 | 1) + struct.pack("<d", value)
+
+
+def f_float(field: int, value: float) -> bytes:
+    return varint(field << 3 | 5) + struct.pack("<f", value)
+
+
+def stamp(seconds: int) -> bytes:
+    return f_bytes(1, f_varint(1, seconds) + f_varint(2, 500))
+
+
+def state_response(data: bytes, push_id: str = "") -> bytes:
+    """{1: push ID, 2: VIN, 3: data}."""
+    head = f_bytes(1, push_id) if push_id else b""
+    return head + f_bytes(2, TEST_VIN) + f_bytes(3, data)
+
+
+def test_state_request_is_vin_at_field_2() -> None:
+    raw = exterior_pb2.GetExteriorRequest(vin=TEST_VIN).SerializeToString()
+    assert raw == f_bytes(2, TEST_VIN)
+
+
+def test_location_request_is_vin_at_field_1() -> None:
+    raw = location_pb2.LastKnownLocationRequest(vin=TEST_VIN).SerializeToString()
+    assert raw == f_bytes(1, TEST_VIN)
+
+
+def test_exterior() -> None:
+    data = stamp(1_700_000_000) + f_varint(2, 2)  # central lock: locked
+    data += f_varint(3, 1) + f_varint(4, 2) + f_varint(5, 3) + f_varint(6, 2)  # doors
+    data += f_varint(7, 2) + f_varint(8, 2) + f_varint(9, 1) + f_varint(10, 2)  # windows
+    data += f_varint(11, 2) + f_varint(12, 1) + f_varint(14, 2) + f_varint(15, 2)
+    msg = exterior_pb2.GetExteriorResponse.FromString(state_response(data, push_id="push-1"))
+
+    ext = exterior_pb2.Exterior
+    assert msg.id == "push-1"
+    assert msg.vin == TEST_VIN
+    e = msg.exterior
+    assert (e.timestamp.seconds, e.timestamp.nanos) == (1_700_000_000, 500)
+    assert e.central_lock == ext.LOCK_STATUS_LOCKED
+    assert [e.front_left_door, e.front_right_door, e.rear_left_door, e.rear_right_door] == [
+        ext.OPEN_STATUS_OPEN, ext.OPEN_STATUS_CLOSED, ext.OPEN_STATUS_AJAR, ext.OPEN_STATUS_CLOSED,
+    ]
+    assert e.rear_left_window == ext.OPEN_STATUS_OPEN
+    assert e.hood == ext.OPEN_STATUS_CLOSED
+    assert e.tailgate == ext.OPEN_STATUS_OPEN
+    assert e.tank_lid == ext.OPEN_STATUS_UNSPECIFIED  # not sent by the test car
+    assert e.sunroof == ext.OPEN_STATUS_CLOSED
+    assert e.alarm == ext.ALARM_STATUS_TRIGGERED
+
+
+def test_fuel() -> None:
+    data = stamp(1) + f_varint(2, 520) + f_double(3, 8.25) + f_float(4, 31.5) + f_varint(5, 323)
+    f = fuel_pb2.GetFuelResponse.FromString(state_response(data)).fuel
+    assert f.distance_to_empty_km == 520
+    assert f.average_fuel_consumption_liters_per_100_km == 8.25
+    assert f.fuel_amount_liters == 31.5
+    assert f.distance_to_empty_miles == 323
+
+
+def test_odometer() -> None:
+    data = stamp(1) + f_varint(2, 12_345_678) + f_float(3, 12.5) + f_float(4, 3.0) + f_varint(5, 42)
+    o = odometer_pb2.GetOdometerResponse.FromString(state_response(data)).odometer
+    assert o.odometer_meters == 12_345_678
+    assert (o.trip_meter_manual_km, o.trip_meter_automatic_km) == (12.5, 3.0)
+    assert o.average_speed_km_per_hour == 42
+
+
+def test_availability() -> None:
+    data = stamp(1) + f_varint(3, 2) + f_varint(4, 2) + f_varint(5, 7)
+    a = availability_pb2.GetAvailabilityResponse.FromString(state_response(data)).availability
+    av = availability_pb2.Availability
+    assert a.availability_status == av.AVAILABILITY_STATUS_UNAVAILABLE
+    assert a.unavailable_reason == av.UNAVAILABLE_REASON_POWER_SAVING_MODE
+    assert a.usage_mode == av.USAGE_MODE_ENGINE_OFF
+
+
+def test_engine_remote_start() -> None:
+    data = stamp(1) + f_varint(2, 3) + f_varint(3, 4) + f_bytes(4, f_varint(1, 10)) + f_bytes(5, f_varint(1, 20))
+    r = engine_remote_start_pb2.GetEngineRemoteStartResponse.FromString(
+        state_response(data)
+    ).engine_remote_start
+    ers = engine_remote_start_pb2.EngineRemoteStart
+    assert r.running_status == ers.RUNNING_STATUS_RUNNING
+    assert r.error == ers.ERROR_TYPE_DOOR_OPEN
+    assert (r.started_at.seconds, r.ending_at.seconds) == (10, 20)
+
+
+def test_pre_cleaning() -> None:
+    data = stamp(1) + f_bytes(4, f_varint(1, 100)) + f_bytes(5, f_varint(1, 400))
+    data += f_varint(6, 1) + f_varint(7, 1) + f_varint(11, 5) + f_varint(13, 2)
+    p = pre_cleaning_pb2.GetPreCleaningResponse.FromString(state_response(data)).pre_cleaning
+    pc = pre_cleaning_pb2.PreCleaning
+    assert p.running_status == pc.RUNNING_STATUS_ON
+    assert p.start_reason == pc.START_REASON_REMOTE
+    assert (p.started_at.seconds, p.ending_at.seconds) == (100, 400)
+    assert p.runtime_left_minutes == 5
+    assert p.error == pc.ERROR_TYPE_INTERRUPTED
+
+
+def test_health() -> None:
+    data = stamp(1) + f_varint(2, 300) + f_varint(3, 90) + f_varint(4, 5000)
+    data += f_varint(5, 1) + f_varint(8, 3) + f_varint(9, 3) + f_varint(13, 2)
+    data += f_varint(38, 2) + f_float(39, 250.0)
+    h = health_pb2.GetHealthResponse.FromString(state_response(data)).health
+    hw = health_pb2.Health
+    assert (h.engine_hours_to_service, h.days_to_service, h.distance_to_service_km) == (300, 90, 5000)
+    assert h.service_warning == hw.SERVICE_WARNING_NO_WARNING
+    assert h.oil_level_warning == hw.OIL_LEVEL_WARNING_TOO_LOW
+    assert h.front_left_tyre_pressure_warning == hw.TYRE_PRESSURE_WARNING_LOW_PRESSURE
+    assert h.washer_fluid_level_warning == hw.WASHER_FLUID_LEVEL_WARNING_TOO_LOW
+    assert h.low_voltage_battery_warning == hw.LOW_VOLTAGE_BATTERY_WARNING_TOO_LOW
+    assert h.front_left_tyre_pressure_kpa == 250.0
+
+
+def test_location() -> None:
+    raw = f_bytes(1, TEST_VIN) + f_double(2, 121.5) + f_double(3, 31.25)
+    loc = location_pb2.LastKnownLocation.FromString(raw)
+    assert (loc.longitude, loc.latitude) == (121.5, 31.25)
+
+
+def test_invocation_request() -> None:
+    req = invocation_pb2.PreCleaningRequest(
+        request=invocation_pb2.InvocationRequest(vin=TEST_VIN), start=True
+    )
+    assert req.SerializeToString() == f_bytes(1, f_bytes(1, TEST_VIN)) + f_varint(2, 1)
+    update = invocation_pb2.UpdateStatusRequest(request=invocation_pb2.InvocationRequest(vin=TEST_VIN))
+    assert update.SerializeToString() == f_bytes(1, f_bytes(1, TEST_VIN))
+
+
+def test_invocation_response() -> None:
+    raw = f_bytes(
+        1,
+        f_bytes(1, "cmd-1")
+        + f_bytes(2, TEST_VIN)
+        + f_varint(3, 4)
+        + f_bytes(4, "DELIVERED_TO_VEHICLE")
+        + f_varint(5, 1_700_000_000_123),
+    )
+    r = invocation_pb2.PreCleaningResponse.FromString(raw).response
+    assert r.id == "cmd-1"
+    assert r.vin == TEST_VIN
+    assert r.status == invocation_pb2.DELIVERED
+    assert r.message == "DELIVERED_TO_VEHICLE"
+    assert r.timestamp == 1_700_000_000_123
+
+
+def test_invocation_status_values() -> None:
+    s = invocation_pb2.Status
+    assert {name: s.Value(name) for name in s.keys()} == {
+        "UNKNOWN_ERROR": 0,
+        "SENT": 1,
+        "CAR_OFFLINE": 2,
+        "RETRYING": 3,
+        "DELIVERED": 4,
+        "DELIVERY_TIMEOUT": 5,
+        "SUCCESS": 6,
+        "RESPONSE_TIMEOUT": 7,
+        "UNKNOWN_CAR_ERROR": 8,
+        "NOT_ALLOWED_PRIVACY_ENABLED": 9,
+        "NOT_ALLOWED_WRONG_USAGE_MODE": 10,
+        "INVOCATION_SPECIFIC_ERROR": 11,
+        "NOT_ALLOWED_CONFLICTING_INVOCATION": 12,
+    }

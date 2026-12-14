@@ -1,0 +1,58 @@
+// Air purification (pre-cleaning) state.
+//
+// Service: services.vehiclestates.precleaning.PreCleaningService/GetPreCleaning
+// (server streaming). Empty until the first cycle has run; afterwards it keeps
+// returning the last cycle.
+
+syntax = "proto3";
+
+package volvo_cars_cn.vehiclestates.precleaning;
+
+import "volvo_cars_cn/api/proto/timestamp.proto";
+
+message PreCleaning {
+  enum RunningStatus {
+    RUNNING_STATUS_UNSPECIFIED = 0;
+    RUNNING_STATUS_ON = 1;
+    RUNNING_STATUS_OFF = 2;
+    RUNNING_STATUS_PENDING = 3;
+  }
+
+  enum StartReason {
+    START_REASON_UNSPECIFIED = 0;
+    START_REASON_REMOTE = 1;
+    START_REASON_MANUALLY_FROM_CAR = 2;
+  }
+
+  enum ErrorType {
+    ERROR_TYPE_UNSPECIFIED = 0;
+    ERROR_TYPE_GENERIC_ERROR = 1;
+    ERROR_TYPE_INTERRUPTED = 2;
+  }
+
+  reserved 12;
+
+  volvo_cars_cn.common.Timestamp timestamp = 1;
+  volvo_cars_cn.common.Timestamp last_cycle_completed = 2;
+  volvo_cars_cn.common.Timestamp measurement_date = 3;
+  volvo_cars_cn.common.Timestamp started_at = 4;
+  volvo_cars_cn.common.Timestamp ending_at = 5;
+  RunningStatus running_status = 6;
+  StartReason start_reason = 7;
+  bool last_cycle_valid = 8;
+  int32 measured_air_quality_index = 9;
+  int32 measured_particulate_matter_25 = 10;
+  int32 runtime_left_minutes = 11;
+  ErrorType error = 13;
+}
+
+message GetPreCleaningRequest {
+  string id = 1;
+  string vin = 2;
+}
+
+message GetPreCleaningResponse {
+  string id = 1;
+  string vin = 2;
+  PreCleaning pre_cleaning = 3;
+}

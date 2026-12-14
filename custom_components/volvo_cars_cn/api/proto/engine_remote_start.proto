@@ -1,0 +1,57 @@
+// Remote engine start state.
+//
+// Service: services.vehiclestates.engineremotestart.EngineRemoteStartService/GetEngineRemoteStart
+// (server streaming).
+
+syntax = "proto3";
+
+package volvo_cars_cn.vehiclestates.engineremotestart;
+
+import "volvo_cars_cn/api/proto/timestamp.proto";
+
+message EngineRemoteStart {
+  enum RunningStatus {
+    RUNNING_STATUS_UNSPECIFIED = 0;
+    RUNNING_STATUS_OFF = 1;
+    RUNNING_STATUS_STARTING = 2;
+    RUNNING_STATUS_RUNNING = 3;
+    RUNNING_STATUS_STOPPING = 4;
+  }
+
+  enum ErrorType {
+    ERROR_TYPE_UNSPECIFIED = 0;
+    ERROR_TYPE_EXCEEDED_MAX_ATTEMPT = 1;
+    ERROR_TYPE_CAR_UNLOCKED = 2;
+    ERROR_TYPE_KEY_IN_CAR = 3;
+    ERROR_TYPE_DOOR_OPEN = 4;
+    ERROR_TYPE_HOOD_OPEN = 5;
+    ERROR_TYPE_INCORRECT_GEAR = 6;
+    ERROR_TYPE_PERSON_IN_CAR = 7;
+    ERROR_TYPE_PEDAL_PRESSED = 8;
+    ERROR_TYPE_LOW_FUEL = 9;
+    ERROR_TYPE_LOW_BATTERY = 10;
+    ERROR_TYPE_LOW_BATTERY_AND_FUEL = 11;
+    ERROR_TYPE_CHARGER_PLUGGED = 12;
+    ERROR_TYPE_ENGINE_COOLANT_FAULT = 13;
+    ERROR_TYPE_BATTERY_COOLANT_FAULT = 14;
+    ERROR_TYPE_SERVICE_REQUIRED = 15;
+    ERROR_TYPE_OTHER = 16;
+  }
+
+  volvo_cars_cn.common.Timestamp timestamp = 1;
+  RunningStatus running_status = 2;
+  ErrorType error = 3;
+  volvo_cars_cn.common.Timestamp started_at = 4;
+  volvo_cars_cn.common.Timestamp ending_at = 5;
+}
+
+message GetEngineRemoteStartRequest {
+  string id = 1;
+  string vin = 2;
+}
+
+message GetEngineRemoteStartResponse {
+  string id = 1;
+  string vin = 2;
+  EngineRemoteStart engine_remote_start = 3;
+}

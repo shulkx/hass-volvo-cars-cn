@@ -1,0 +1,17 @@
+{
+  "domain": "volvo_cars_cn",
+  "name": "Volvo Cars CN",
+  "codeowners": [
+    "@shulkx"
+  ],
+  "config_flow": false,
+  "documentation": "https://github.com/shulkx/hass-volvo-cars-cn",
+  "integration_type": "hub",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/shulkx/hass-volvo-cars-cn/issues",
+  "requirements": [
+    "grpcio>=1.83.1",
+    "protobuf>=7.35.1"
+  ],
+  "version": "0.0.1"
+}

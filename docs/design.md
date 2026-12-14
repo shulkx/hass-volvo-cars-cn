@@ -30,11 +30,13 @@
 
 ```
 custom_components/volvo_cars_cn/
-  api/
+  api/               不依赖 HA，可以单独测试
     auth.py          登录、刷新令牌、接口签名（aiohttp）
     client.py        grpc.aio 通道（状态主机、位置主机各一条，HTTP/2 多路复用），令牌作为调用凭据
+    services.py      方法表：每个数据源和指令的路径、请求和回包类型、主机
     streams.py       状态订阅：开流、逐条交出消息、按规则重开
     commands.py      指令：读完整个回包流，返回最终状态，或抛出带原因的异常
+    errors.py        异常类型；指令失败状态对应的翻译键
     trips.py         行车日志（REST）
     proto/           按官方 App 的 protobuf 定义整理的 .proto 和生成代码
   model.py           车辆状态：每个数据源一节，各带上报时间
@@ -50,7 +52,10 @@ tests/
 ### proto
 
 - 以官方 App 里的 protobuf 生成代码为准，整理出本集成自己的 `.proto`，结构照 App 的分法：数据结构、请求回包、服务、车控指令。
-- 字段号逐一和实测解码核对。
+- 字段号逐一和实测解码核对（2026-12-15，结论见 [国内后端接口](api.md)）。
+- 包名都加上前缀 `volvo_cars_cn.`，描述符文件名是 `volvo_cars_cn/api/proto/<名字>.proto`，这样不会和别的集成在 protobuf 默认描述符池里冲突。
+- 只生成消息代码，不生成 `_pb2_grpc` 存根。方法路径写在 `services.py` 的方法表里，调用时直接用通道的 `unary_stream` / `unary_unary`。这样也不会触发 grpcio 版本检查。
+- 用 `script/gen_proto.py` 生成，CI 里用 `--check` 检查生成代码是否最新。生成用的 protoc 不能比 HA 固定的 protobuf 运行库新，否则生成代码加载不了。
 
 ### 通道与连接
 
@@ -58,7 +63,11 @@ tests/
 - **keepalive 照官方 App**：
   - App 的设置（逆向所得）：每 30 秒探测一次，超时 5 秒，没有调用时也探测。
   - 另外把 `grpc.http2.max_pings_without_data` 设成 0。不设的话，gRPC 在两次数据帧之间默认最多只发 2 次探测（待实测）。
+- App 还设了 5 分钟空闲超时和 50 分钟连接超时。集成的流一直挂着，暂不照搬，等实测再定。
 - **令牌**：放在每次调用的 metadata 里，不用 call credentials 插件。这样刷新令牌后不用重建通道，UNAUTHENTICATED 也好处理。
+  - 用 `globalAccessToken`，在 JWT 过期前 30 秒内刷新，和 App 一样。
+  - 几条流同时要刷新时，只发一次刷新请求，其余的等它的结果。
+  - 刷新被拒（refreshToken 被吊销）就发起重新认证，不用密码偷偷重新登录。
 - **用完的流**：不再需要的流（例如指令超时、集成卸载）要显式 `cancel()`，不能只 `break` 跳出 `async for`，否则要等垃圾回收才会取消。
 - **重开**：每次重开都要经过退避，不能出现不 await 的空转循环。HA 内置的 Nest 集成就因为 grpc.aio 流用法不对，占满过一个 CPU 核心（home-assistant/core#136869）。
 
@@ -70,8 +79,10 @@ tests/
 | 结束方式 | 处理 |
 |---|---|
 | 正常结束（gRPC 0，约 120 秒一次） | 立刻重开 |
+| 正常结束，但流活了不到 10 秒 | 按退避重开，防止服务端反复立刻结束时空转 |
 | CANCELLED、UNAVAILABLE、INTERNAL、UNKNOWN、DEADLINE_EXCEEDED | 按 2、4、8……秒退避后重开，最长 2 分钟；一条流活过 60 秒就把退避清零 |
-| UNAUTHENTICATED | 刷新令牌后重开；刷新失败就发起重新认证 |
+| UNAUTHENTICATED | 刷新令牌后重开；刷新被拒就发起重新认证；刷新时网络出错就退避后重开 |
+| 刷新成功后仍然连续 3 次 UNAUTHENTICATED | 停止这条流，发起重新认证 |
 | UNIMPLEMENTED、FAILED_PRECONDITION | 标记为不支持，不再订阅，对应实体不可用 |
 | 150 秒还没结束 | 视为卡死，取消后重开 |
 
@@ -93,8 +104,11 @@ tests/
 
 - 全部异步执行，读完回包流，以最终状态为准：
   - SUCCESS：成功；
-  - 其他最终状态：抛出 `HomeAssistantError`，提示文字翻译成中文。
-- 整体设 120 秒上限，与官方 App 的过渡超时一致。
+  - SENT、RETRYING、DELIVERED 是进行中，继续等；
+  - 其他最终状态：抛出 `HomeAssistantError`，提示文字翻译成中文；
+  - 流结束时最后一条还是进行中，或者一条回包都没有，也算失败。
+- 整体设 120 秒上限，与官方 App 的过渡超时一致。收到最终状态后，最多再等 10 秒让流结束；到时还没结束，就以这个最终状态为准并取消这条流。
+- 收到第一条状态之前遇到 UNAUTHENTICATED，说明指令没有发出，刷新令牌后重发一次。收到状态之后的 gRPC 错误不重发，以免车端执行两次：已经有最终状态就以它为准，没有就报错。
 - 实体的过渡状态：
   - 锁：发出后立刻显示正在上锁 / 正在解锁，门锁推送到达时结束；
   - 开关（空气净化、远程启动）：先显示目标状态，状态推送确认后结束；
@@ -160,7 +174,8 @@ tests/
   - 各种错误码；
   - 卡死检测；
   - 指令的每种最终状态。
-- 接口层不依赖 HA，Windows 上也能直接跑；用到 HA 的测试在 CI（Linux，Python 3.13）上跑。
+- 接口层不依赖 HA，Windows 上也能直接跑；用到 HA 的测试在 CI（Linux，Python 3.14）上跑。
+- 测试依赖固定成 HA 2026.12.2 自带的版本（grpcio 1.83.1、protobuf 7.36.0、aiohttp 3.14.5），见 `requirements_test.txt`。
 - 真车实测：
   - 上锁、解锁、发动机、车窗等指令，每次都要先征得车主同意；
   - 只读查询可以直接做。

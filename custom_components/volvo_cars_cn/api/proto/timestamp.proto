@@ -1,0 +1,18 @@
+// Timestamp used by the vehicle state messages.
+//
+// Same wire format as google.protobuf.Timestamp. Field 1 of every vehicle
+// state entity is the time the car reported that data.
+//
+// Package names in this directory are this integration's own
+// (volvo_cars_cn.*) so they cannot clash with other protobuf users in the
+// same Home Assistant process. Only field numbers and types matter on the
+// wire; the gRPC method paths live in ../services.py.
+
+syntax = "proto3";
+
+package volvo_cars_cn.common;
+
+message Timestamp {
+  int64 seconds = 1;
+  int32 nanos = 2;
+}

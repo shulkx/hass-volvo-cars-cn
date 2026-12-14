@@ -1,0 +1,181 @@
+// Remote commands.
+//
+// Service: invocation.InvocationService. Every method is server streaming:
+// the server sends SENT, then DELIVERED, then a final status, and closes the
+// stream after the final status.
+
+syntax = "proto3";
+
+package volvo_cars_cn.invocation;
+
+enum Status {
+  // proto3 does not send 0, so a missing status reads as UNKNOWN_ERROR.
+  UNKNOWN_ERROR = 0;
+  SENT = 1;
+  CAR_OFFLINE = 2;
+  RETRYING = 3;
+  DELIVERED = 4;
+  DELIVERY_TIMEOUT = 5;
+  SUCCESS = 6;
+  RESPONSE_TIMEOUT = 7;
+  UNKNOWN_CAR_ERROR = 8;
+  NOT_ALLOWED_PRIVACY_ENABLED = 9;
+  NOT_ALLOWED_WRONG_USAGE_MODE = 10;
+  // For Lock: a door is open.
+  INVOCATION_SPECIFIC_ERROR = 11;
+  NOT_ALLOWED_CONFLICTING_INVOCATION = 12;
+}
+
+enum LockType {
+  LOCK = 0;
+  LOCK_REDUCED_GUARD = 1;
+}
+
+enum LockError {
+  LOCK_ERROR_UNSPECIFIED = 0;
+  LOCK_ERROR_DOOR_OPEN = 1;
+}
+
+enum UnlockType {
+  UNLOCK_TYPE_UNSPECIFIED = 0;
+  UNLOCK_TYPE_TRUNK_ONLY = 1;
+}
+
+enum HonkFlashType {
+  HONK_AND_FLASH = 0;
+  HONK = 1;
+  FLASH = 2;
+}
+
+enum WindowControlType {
+  WINDOW_CONTROL_TYPE_UNSPECIFIED = 0;
+  OPEN_ALL = 1;
+  CLOSE_ALL = 2;
+}
+
+enum TailgateControlType {
+  TAILGATE_CONTROL_TYPE_UNSPECIFIED = 0;
+  OPEN_TAILGATE = 1;
+  CLOSE_TAILGATE = 2;
+}
+
+enum HeatingIntensity {
+  HEATING_INTENSITY_UNSPECIFIED = 0;
+  OFF = 1;
+  LEVEL1 = 2;
+  LEVEL2 = 3;
+  LEVEL3 = 4;
+}
+
+message InvocationRequest {
+  string vin = 1;
+}
+
+message InvocationResponse {
+  // Command ID; not the same value as the push ID of state messages.
+  string id = 1;
+  string vin = 2;
+  Status status = 3;
+  // Status text, e.g. "DELIVERED_TO_VEHICLE".
+  string message = 4;
+  // Milliseconds since the epoch.
+  uint64 timestamp = 5;
+}
+
+message LockRequest {
+  InvocationRequest request = 1;
+  LockType lock_type = 2;
+}
+
+message LockResponse {
+  InvocationResponse response = 1;
+  LockError lock_error = 2;
+}
+
+message UnlockRequest {
+  InvocationRequest request = 1;
+  UnlockType unlock_type = 2;
+}
+
+message UnlockResponse {
+  InvocationResponse response = 1;
+  // When > 0, the official app waits for the lock stream to show unlocked.
+  uint64 ready_to_unlock_until = 2;
+}
+
+message HonkFlashRequest {
+  InvocationRequest request = 1;
+  HonkFlashType honk_flash_type = 2;
+}
+
+message HonkFlashResponse {
+  InvocationResponse response = 1;
+}
+
+message EngineStartRequest {
+  InvocationRequest request = 1;
+  bool start = 2;
+  uint32 runtime_minutes = 3;
+}
+
+message EngineStartResponse {
+  InvocationResponse response = 1;
+}
+
+message ClimatizationStartRequest {
+  InvocationRequest request = 1;
+  bool start = 2;
+  float compartment_temperature_celsius = 3;
+  HeatingIntensity front_right_seat = 4;
+  HeatingIntensity front_left_seat = 5;
+  HeatingIntensity rear_right_seat = 6;
+  HeatingIntensity rear_left_seat = 7;
+  HeatingIntensity steering_wheel = 8;
+}
+
+message ClimatizationStartResponse {
+  InvocationResponse response = 1;
+}
+
+message ClimatizationStopRequest {
+  InvocationRequest request = 1;
+}
+
+message ClimatizationStopResponse {
+  InvocationResponse response = 1;
+}
+
+message PreCleaningRequest {
+  InvocationRequest request = 1;
+  bool start = 2;
+}
+
+message PreCleaningResponse {
+  InvocationResponse response = 1;
+}
+
+message UpdateStatusRequest {
+  InvocationRequest request = 1;
+}
+
+message UpdateStatusResponse {
+  InvocationResponse response = 1;
+}
+
+message WindowControlRequest {
+  InvocationRequest request = 1;
+  WindowControlType windows_control = 2;
+}
+
+message WindowControlResponse {
+  InvocationResponse response = 1;
+}
+
+message TailgateControlRequest {
+  InvocationRequest request = 1;
+  TailgateControlType tailgate_control = 2;
+}
+
+message TailgateControlResponse {
+  InvocationResponse response = 1;
+}

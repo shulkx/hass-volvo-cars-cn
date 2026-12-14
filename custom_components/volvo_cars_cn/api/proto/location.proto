@@ -1,0 +1,29 @@
+// Last known car position.
+//
+// Service: dtlinternet.DtlInternetService/StreamLastKnownLocations on the
+// location host (server streaming). Coordinates are GCJ-02.
+
+syntax = "proto3";
+
+package volvo_cars_cn.dtlinternet;
+
+import "volvo_cars_cn/api/proto/timestamp.proto";
+
+message Location {
+  double longitude = 1;
+  double latitude = 2;
+  volvo_cars_cn.common.Timestamp timestamp = 3;
+}
+
+message LastKnownLocation {
+  string vin = 1;
+  double longitude = 2;
+  double latitude = 3;
+  // Unit not verified yet.
+  uint64 timestamp = 4;
+  Location location = 5;
+}
+
+message LastKnownLocationRequest {
+  string vin = 1;
+}
