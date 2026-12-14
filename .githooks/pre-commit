@@ -1,0 +1,11 @@
+#!/bin/sh
+# Block commits that would publish personal data or private material.
+# Enable once per clone: git config core.hooksPath .githooks
+for py in python3 python py; do
+    # Skip the Windows Store stubs, which exist but do not run.
+    if command -v "$py" >/dev/null 2>&1 && "$py" -c "" >/dev/null 2>&1; then
+        exec "$py" script/check_public.py --staged
+    fi
+done
+echo "pre-commit: no working Python found; install Python to run the public check." >&2
+exit 1
