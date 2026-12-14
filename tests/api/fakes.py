@@ -103,6 +103,7 @@ class FakeClient:
     opened: list[tuple[Any, Any, str]] = field(default_factory=list)
     returned: list[FakeCall] = field(default_factory=list)
     refreshes: list[float] = field(default_factory=list)
+    closed: bool = False
 
     async def async_open_stream(self, method, request, vin, *, timeout=None):
         self.opened.append((method, request, vin))

@@ -1,0 +1,17 @@
+{
+  "entity": {
+    "button": {
+      "refresh": { "default": "mdi:car-connected" }
+    },
+    "sensor": {
+      "fuel_amount": { "default": "mdi:gas-station" },
+      "distance_to_empty": { "default": "mdi:map-marker-distance" }
+    },
+    "switch": {
+      "pre_cleaning": {
+        "default": "mdi:air-purifier",
+        "state": { "off": "mdi:air-purifier-off" }
+      }
+    }
+  }
+}

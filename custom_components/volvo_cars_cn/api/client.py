@@ -7,6 +7,7 @@ a token refresh needs no new channel.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 import logging
 from typing import Any, Final, Protocol
@@ -14,7 +15,12 @@ from typing import Any, Final, Protocol
 import grpc
 from google.protobuf.message import Message
 
-from .errors import AuthenticationError, NotSupportedError, ServiceError
+from .errors import (
+    AuthenticationError,
+    ClientClosedError,
+    NotSupportedError,
+    ServiceError,
+)
 from .services import Host, Method
 
 _LOGGER = logging.getLogger(__name__)
@@ -75,8 +81,16 @@ class GrpcClient:
         self._channel_factory = channel_factory
         self._channels: dict[Host, grpc.aio.Channel] = {}
         self._callables: dict[str, Any] = {}
+        self._closed = False
+
+    @property
+    def closed(self) -> bool:
+        """Whether async_close was called. A closed client opens no calls."""
+        return self._closed
 
     def _multicallable(self, method: Method) -> Any:
+        if self._closed:
+            raise ClientClosedError(f"{method.name}: the client is closed")
         if (callable_ := self._callables.get(method.path)) is None:
             channel = self._channels.get(method.host)
             if channel is None:
@@ -127,6 +141,10 @@ class GrpcClient:
                 return await self._multicallable(method)(
                     request, metadata=metadata, timeout=timeout
                 )
+            except asyncio.CancelledError:
+                if ended_by_close(self):
+                    raise ClientClosedError(f"{method.name}: the client was closed") from None
+                raise
             except grpc.aio.AioRpcError as err:
                 code = err.code()
                 if code == grpc.StatusCode.UNAUTHENTICATED and attempt == 0:
@@ -140,8 +158,20 @@ class GrpcClient:
         raise AssertionError("unreachable")
 
     async def async_close(self) -> None:
-        """Close all channels. Open calls are cancelled."""
+        """Close all channels. Open calls end with ClientClosedError."""
+        self._closed = True
         channels, self._channels = self._channels, {}
         self._callables.clear()
         for channel in channels.values():
             await channel.close()
+
+
+def ended_by_close(client: GrpcClient) -> bool:
+    """Whether a CancelledError came from closing the client.
+
+    grpc.aio ends the open calls of a closed channel with
+    asyncio.CancelledError, although the caller's task was not cancelled.
+    A real cancellation of the task must still propagate.
+    """
+    task = asyncio.current_task()
+    return client.closed and (task is None or not task.cancelling())

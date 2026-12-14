@@ -30,6 +30,7 @@ from custom_components.volvo_cars_cn.api.errors import (
     ApiError,
     AuthenticationError,
     CannotConnectError,
+    TokenExpiredError,
 )
 
 KEY = "test-key"
@@ -159,9 +160,10 @@ def test_tokenset_requires_tokens() -> None:
 
 
 class FakeResponse:
-    def __init__(self, status: int, body: Any) -> None:
+    def __init__(self, status: int, body: Any, headers: dict[str, str] | None = None) -> None:
         self.status = status
         self._body = body
+        self.headers = headers or {}
 
     async def text(self) -> str:
         return self._body if isinstance(self._body, str) else json.dumps(self._body)
@@ -199,9 +201,10 @@ async def test_login_request() -> None:
     session = FakeSession(ok(TOKENS))
     iam = IamClient(session, ApigSigner(KEY, SECRET), base_url="https://api.example.test")
 
-    tokens = await iam.async_login("13800138000", "pw")
+    result = await iam.async_login("13800138000", "pw")
 
-    assert tokens == TokenSet("acc", "ref", "glob")
+    assert result.tokens == TokenSet("acc", "ref", "glob")
+    assert result.account_id is None
     req = session.requests[0]
     assert req["method"] == "POST"
     assert str(req["url"]) == "https://api.example.test/app/iam/api/v1/auth"
@@ -233,7 +236,63 @@ async def test_refresh_request_encodes_token_in_query() -> None:
 async def test_code_zero_without_success_flag_is_success() -> None:
     session = FakeSession((200, {"code": 0, "data": TOKENS}))
     iam = IamClient(session, ApigSigner(KEY, SECRET))
-    assert (await iam.async_login("13800138000", "pw")).access_token == "acc"
+    assert (await iam.async_login("13800138000", "pw")).tokens.access_token == "acc"
+
+
+@pytest.mark.parametrize(
+    ("extra", "account_id"),
+    [
+        ({"userId": 123, "memberId": "m"}, "123"),
+        ({"userId": "", "memberId": "m"}, "m"),
+        ({"customerId": "c"}, "c"),
+    ],
+)
+async def test_login_account_id(extra: dict[str, Any], account_id: str) -> None:
+    iam = IamClient(FakeSession(ok({**TOKENS, **extra})), ApigSigner(KEY, SECRET))
+    assert (await iam.async_login("13800138000", "pw")).account_id == account_id
+
+
+async def test_login_without_data_is_api_error() -> None:
+    iam = IamClient(FakeSession(ok([])), ApigSigner(KEY, SECRET))
+    with pytest.raises(ApiError):
+        await iam.async_login("13800138000", "pw")
+
+
+async def test_get_vehicles_request() -> None:
+    cars = [{"vinCode": "TESTVIN0000000001", "seriesName": "XC60"}, "junk"]
+    session = FakeSession(ok(cars))
+    iam = IamClient(session, ApigSigner(KEY, SECRET), base_url="https://api.example.test")
+
+    assert await iam.async_get_vehicles("acc") == [cars[0]]
+
+    req = session.requests[0]
+    assert req["method"] == "GET"
+    assert str(req["url"]) == (
+        "https://api.example.test/app/account/vehicles/api/v1/owner/listBindCar"
+    )
+    assert req["headers"]["authorization"] == "Bearer acc"
+    assert "authorization" in req["headers"]["v587sign"]
+
+
+async def test_get_vehicles_needs_a_list() -> None:
+    iam = IamClient(FakeSession(ok({"vinCode": "x"})), ApigSigner(KEY, SECRET))
+    with pytest.raises(ApiError):
+        await iam.async_get_vehicles("acc")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (200, {"code": "40105", "success": False}),
+        (200, {"resultCode": "App300008", "success": False}),
+        (401, {"errCode": "10001"}),
+        (403, "", {"X-Ca-Error-Code": "A403JE"}),
+    ],
+)
+async def test_expired_access_token(answer: tuple[Any, ...]) -> None:
+    iam = IamClient(FakeSession(answer), ApigSigner(KEY, SECRET))
+    with pytest.raises(TokenExpiredError):
+        await iam.async_get_vehicles("acc")
 
 
 async def test_revoked_refresh_token_needs_reauth() -> None:
@@ -268,6 +327,15 @@ async def test_login_refused() -> None:
     iam = IamClient(session, ApigSigner(KEY, SECRET))
 
     with pytest.raises(AuthenticationError, match="wrong password"):
+        await iam.async_login("13800138000", "bad")
+
+
+async def test_token_expired_codes_only_count_with_a_token() -> None:
+    """Login has no access token, so code 10001 is a refused login."""
+    session = FakeSession((200, {"code": "10001", "success": False}))
+    iam = IamClient(session, ApigSigner(KEY, SECRET))
+
+    with pytest.raises(AuthenticationError):
         await iam.async_login("13800138000", "bad")
 
 

@@ -1,0 +1,62 @@
+"""Diagnostics: stream health and the latest state, with personal data removed."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from typing import Any
+
+from google.protobuf.json_format import MessageToDict
+
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.core import HomeAssistant
+
+from . import VolvoConfigEntry
+from .const import CONF_PHONE, CONF_TOKENS, CONF_VEHICLE_NAMES
+
+TO_REDACT = {
+    # Config entry
+    CONF_PHONE,
+    CONF_TOKENS,
+    CONF_VEHICLE_NAMES,
+    "title",
+    "unique_id",
+    # State messages
+    "id",
+    "vin",
+    "longitude",
+    "latitude",
+}
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: VolvoConfigEntry
+) -> dict[str, Any]:
+    """Return diagnostics for a config entry."""
+    vehicles = []
+    for coordinator in entry.runtime_data.coordinators.values():
+        vehicle = coordinator.vehicle
+        vehicles.append(
+            {
+                "series_name": vehicle.series_name,
+                "model_name": vehicle.model_name,
+                "model_year": vehicle.model_year,
+                "unsupported": sorted(coordinator.unsupported),
+                "streams": {
+                    str(source): {**asdict(stream.stats), "state": str(stream.stats.state)}
+                    for source, stream in coordinator.streams.items()
+                },
+                "state": async_redact_data(
+                    {
+                        str(source): MessageToDict(
+                            message, preserving_proto_field_name=True
+                        )
+                        for source, message in coordinator.data.items()
+                    },
+                    TO_REDACT,
+                ),
+            }
+        )
+    return {
+        "entry": async_redact_data(entry.as_dict(), TO_REDACT),
+        "vehicles": vehicles,
+    }

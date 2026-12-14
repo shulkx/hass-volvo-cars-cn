@@ -16,6 +16,7 @@ from custom_components.volvo_cars_cn.api.commands import (
 from custom_components.volvo_cars_cn.api.errors import (
     COMMAND_STATUS_KEYS,
     AuthenticationError,
+    ClientClosedError,
     CommandError,
     CommandTimeoutError,
     NotSupportedError,
@@ -286,6 +287,20 @@ async def test_cancelling_the_command_cancels_the_call() -> None:
     assert call.cancelled
 
 
+async def test_closing_the_client_ends_the_command() -> None:
+    """Unloading while a command waits for the car ends it with an error."""
+    call = FakeCall([status(S.SENT), HANG])
+    client = FakeClient([call])
+
+    task = asyncio.create_task(invoke(client))
+    for _ in range(10):
+        await asyncio.sleep(0)
+    client.closed = True
+    call.cancel()  # what closing the channel does to its calls
+    with pytest.raises(ClientClosedError):
+        await task
+
+
 @pytest.mark.parametrize(
     ("action", "method", "check"),
     [
@@ -328,3 +343,8 @@ async def test_command_requests_with_arguments() -> None:
     assert requests[2].windows_control == inv.CLOSE_ALL
     assert requests[3].tailgate_control == inv.OPEN_TAILGATE
     assert requests[4].lock_type == inv.LOCK_REDUCED_GUARD
+
+
+def test_status_name_without_status() -> None:
+    assert CommandError("no status").status_name is None
+    assert CommandError("odd", status=99).status_name == "99"

@@ -41,6 +41,10 @@ class RequestRefusedError(ApiError):
     """The account API answered ``success: false``."""
 
 
+class TokenExpiredError(ApiError):
+    """The access token of a request was expired; refresh it and retry."""
+
+
 class NotSupportedError(VolvoError):
     """The car or the region does not support this service or command.
 
@@ -57,6 +61,14 @@ class ServiceError(VolvoError):
     def __init__(self, message: str, *, code: object | None = None) -> None:
         super().__init__(message)
         self.code = code
+
+
+class ClientClosedError(ServiceError):
+    """The client was closed while a call was open, or before it started.
+
+    Usually the integration was unloaded. A command may still have reached
+    the car.
+    """
 
 
 # Translation keys for final command statuses other than SUCCESS. The

@@ -1,0 +1,169 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "登录沃尔沃汽车账号",
+        "description": "使用国内「沃尔沃汽车」App 的手机号和密码。\n\n一个账号只能有一个 App 会话：在这里登录会让手机 App 下线，之后在手机上重新登录也会让 Home Assistant 下线。",
+        "data": {
+          "phone": "手机号",
+          "password": "密码"
+        },
+        "data_description": {
+          "phone": "中国大陆手机号，可以带 +86。",
+          "password": "密码只用于登录，不会保存。"
+        }
+      },
+      "name_vehicle": {
+        "title": "给这辆车命名",
+        "description": "这个账号下有几辆车会得到相同的名字，请给这辆车起个名字。实体 ID 由这个名字生成。\n\n车辆：{model}\n车牌：{plate}",
+        "data": {
+          "name": "名称"
+        },
+        "data_description": {
+          "name": "这辆车在 Home Assistant 里的设备名称。"
+        }
+      },
+      "reauth_confirm": {
+        "title": "重新登录",
+        "description": "{phone} 的登录已失效，通常是因为在手机上重新登录了 App。在这里重新登录会让手机 App 下线。",
+        "data": {
+          "password": "密码"
+        },
+        "data_description": {
+          "password": "密码只用于登录，不会保存。"
+        }
+      }
+    },
+    "error": {
+      "invalid_phone": "请输入有效的手机号。",
+      "invalid_auth": "手机号或密码错误。",
+      "cannot_connect": "连不上沃尔沃的服务器，请稍后再试。",
+      "unknown": "发生意外错误，详情见日志。"
+    },
+    "abort": {
+      "already_configured": "这个账号已经添加过了。",
+      "no_vehicles": "这个账号下没有绑定车辆。",
+      "reauth_successful": "已重新登录。",
+      "wrong_account": "这和之前添加的不是同一个账号。"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "front_left_door": {
+        "name": "左前门"
+      },
+      "front_right_door": {
+        "name": "右前门"
+      },
+      "rear_left_door": {
+        "name": "左后门"
+      },
+      "rear_right_door": {
+        "name": "右后门"
+      },
+      "front_left_window": {
+        "name": "左前窗"
+      },
+      "front_right_window": {
+        "name": "右前窗"
+      },
+      "rear_left_window": {
+        "name": "左后窗"
+      },
+      "rear_right_window": {
+        "name": "右后窗"
+      },
+      "hood": {
+        "name": "引擎盖"
+      },
+      "tailgate": {
+        "name": "尾门"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "刷新车辆状态"
+      }
+    },
+    "lock": {
+      "lock": {
+        "name": "车门锁"
+      }
+    },
+    "sensor": {
+      "fuel_amount": {
+        "name": "油量"
+      },
+      "distance_to_empty": {
+        "name": "续航里程"
+      }
+    },
+    "switch": {
+      "pre_cleaning": {
+        "name": "空气净化"
+      }
+    }
+  },
+  "exceptions": {
+    "auth_failed": {
+      "message": "登录已失效，请在集成页面重新登录。"
+    },
+    "cannot_connect": {
+      "message": "连不上沃尔沃的服务器：{error}"
+    },
+    "not_supported": {
+      "message": "这辆车不支持这个功能。"
+    },
+    "command_failed": {
+      "message": "指令执行失败。"
+    },
+    "command_timeout": {
+      "message": "车辆没有及时响应。"
+    },
+    "service_error": {
+      "message": "沃尔沃的服务器返回了错误。"
+    },
+    "no_response": {
+      "message": "沃尔沃的服务器没有回应这条指令。"
+    },
+    "no_final_status": {
+      "message": "指令结束了，但没有收到车辆的执行结果。"
+    },
+    "unknown_error": {
+      "message": "指令失败，原因未知。"
+    },
+    "car_offline": {
+      "message": "车辆离线。"
+    },
+    "delivery_timeout": {
+      "message": "指令没能及时送达车辆。"
+    },
+    "response_timeout": {
+      "message": "车辆没有及时响应。"
+    },
+    "unknown_car_error": {
+      "message": "车辆报告了未知错误。"
+    },
+    "privacy_enabled": {
+      "message": "车辆开启了隐私模式。"
+    },
+    "wrong_usage_mode": {
+      "message": "车辆当前的状态不允许这个操作，例如正在行驶。"
+    },
+    "invocation_specific_error": {
+      "message": "车辆拒绝了这条指令。"
+    },
+    "conflicting_invocation": {
+      "message": "车上还有别的指令在执行。"
+    },
+    "lock_door_open": {
+      "message": "无法上锁：有车门开着。"
+    },
+    "no_vehicles": {
+      "message": "这个账号下没有绑定车辆。Home Assistant 会稍后重试。"
+    },
+    "client_closed": {
+      "message": "车辆确认指令之前，集成被重新加载了。请先查看车辆状态再重试。"
+    }
+  }
+}

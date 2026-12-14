@@ -27,13 +27,20 @@ from urllib.parse import quote
 import aiohttp
 from yarl import URL
 
-from .errors import ApiError, AuthenticationError, CannotConnectError, RequestRefusedError
+from .errors import (
+    ApiError,
+    AuthenticationError,
+    CannotConnectError,
+    RequestRefusedError,
+    TokenExpiredError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 IAM_BASE_URL: Final = "https://apigateway.digitalvolvo.com"
 LOGIN_PATH: Final = "/app/iam/api/v1/auth"
 REFRESH_PATH: Final = "/app/iam/api/v1/refreshToken"
+VEHICLES_PATH: Final = "/app/account/vehicles/api/v1/owner/listBindCar"
 
 # API gateway signing credentials built into the official app (its "prod"
 # environment). Every copy of the app ships them, so they are not a secret of
@@ -56,6 +63,15 @@ SDK_DATE_FORMAT: Final = "%Y%m%dT%H%M%SZ"
 
 # Business codes the gateway uses for "not authenticated".
 _AUTH_ERROR_CODES: Final = frozenset({"401", "403"})
+
+# Signs of an expired access token on an authorized request, as the official
+# app checks them: this gateway error header value, or one of these codes.
+_TOKEN_EXPIRED_HEADER: Final = "X-Ca-Error-Code"
+_TOKEN_EXPIRED_HEADER_VALUE: Final = "A403JE"
+_TOKEN_EXPIRED_CODES: Final = frozenset({"40105", "10001", "App300008"})
+
+# Login response fields that identify the account, in order of preference.
+_ACCOUNT_ID_KEYS: Final = ("userId", "uid", "memberId", "customerId")
 
 
 def _encode(value: str) -> str:
@@ -198,6 +214,14 @@ class TokenSet:
         return cls(data["access_token"], data["refresh_token"], data.get("global_access_token"))
 
 
+@dataclass(frozen=True, slots=True)
+class LoginResult:
+    """Tokens and account ID from a password login."""
+
+    tokens: TokenSet
+    account_id: str | None
+
+
 def normalize_phone(phone: str) -> str:
     """Return the phone number the way the official app sends it (0086 + number)."""
     number = "".join(ch for ch in phone if ch.isdigit() or ch == "+")
@@ -224,7 +248,7 @@ class IamClient:
         self._signer = signer or ApigSigner()
         self._base_url = base_url.rstrip("/")
 
-    async def async_login(self, phone: str, password: str) -> TokenSet:
+    async def async_login(self, phone: str, password: str) -> LoginResult:
         """Log in with phone number and password.
 
         This takes over the account's native app session and signs the phone
@@ -239,7 +263,12 @@ class IamClient:
             data = await self._async_request("POST", LOGIN_PATH, json_body=body)
         except RequestRefusedError as err:
             raise AuthenticationError(str(err)) from err
-        return TokenSet.from_response(data)
+        data = _expect_dict(LOGIN_PATH, data)
+        account_id = next(
+            (str(data[key]) for key in _ACCOUNT_ID_KEYS if data.get(key) not in (None, "")),
+            None,
+        )
+        return LoginResult(TokenSet.from_response(data), account_id)
 
     async def async_refresh(self, tokens: TokenSet) -> TokenSet:
         """Refresh the session tokens.
@@ -250,7 +279,17 @@ class IamClient:
         data = await self._async_request(
             "GET", REFRESH_PATH, query={"refreshToken": tokens.refresh_token}
         )
-        return TokenSet.from_response(data, previous=tokens)
+        return TokenSet.from_response(_expect_dict(REFRESH_PATH, data), previous=tokens)
+
+    async def async_get_vehicles(self, access_token: str) -> list[dict[str, Any]]:
+        """Return the raw list of cars bound to the account.
+
+        Raises TokenExpiredError when the access token has to be refreshed.
+        """
+        data = await self._async_request("GET", VEHICLES_PATH, access_token=access_token)
+        if not isinstance(data, list):
+            raise ApiError(f"{VEHICLES_PATH}: data is not a list")
+        return [item for item in data if isinstance(item, dict)]
 
     def _base_headers(self) -> dict[str, str]:
         return {
@@ -269,7 +308,8 @@ class IamClient:
         *,
         query: Mapping[str, str] | None = None,
         json_body: Mapping[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        access_token: str | None = None,
+    ) -> Any:
         raw = self._base_url + path
         if query:
             raw += "?" + "&".join(f"{_encode(k)}={_encode(v)}" for k, v in sorted(query.items()))
@@ -279,12 +319,16 @@ class IamClient:
             if json_body is not None
             else None
         )
-        headers = self._signer.sign(method, url, self._base_headers(), body)
+        headers = self._base_headers()
+        if access_token is not None:
+            headers["authorization"] = f"Bearer {access_token}"
+        headers = self._signer.sign(method, url, headers, body)
         try:
             async with self._session.request(
                 method, url, headers=headers, data=body, timeout=REQUEST_TIMEOUT
             ) as resp:
                 status = resp.status
+                error_header = resp.headers.get(_TOKEN_EXPIRED_HEADER)
                 text = await resp.text()
         except (aiohttp.ClientError, TimeoutError) as err:
             raise CannotConnectError(f"Cannot reach the account API: {err!r}") from err
@@ -293,14 +337,35 @@ class IamClient:
             payload = json.loads(text) if text else None
         except ValueError:
             payload = None
+        if access_token is not None and _token_expired(error_header, payload):
+            raise TokenExpiredError(f"{path}: access token expired", http_status=status)
         return _parse_response(path, status, payload)
 
 
-def _parse_response(path: str, http_status: int, payload: Any) -> dict[str, Any]:
-    """Unwrap ``{code, success, message, data}`` or raise."""
-    body = payload if isinstance(payload, dict) else {}
+def _code(body: Mapping[str, Any]) -> str | None:
     code = body.get("errCode") or body.get("code")
-    code = None if code is None else str(code)
+    return None if code is None else str(code)
+
+
+def _token_expired(error_header: str | None, payload: Any) -> bool:
+    if error_header == _TOKEN_EXPIRED_HEADER_VALUE:
+        return True
+    if not isinstance(payload, dict):
+        return False
+    codes = {str(payload[key]) for key in ("resultCode", "code", "errCode") if key in payload}
+    return not codes.isdisjoint(_TOKEN_EXPIRED_CODES)
+
+
+def _expect_dict(path: str, data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ApiError(f"{path}: response has no data")
+    return data
+
+
+def _parse_response(path: str, http_status: int, payload: Any) -> Any:
+    """Unwrap ``{code, success, message, data}`` and return data, or raise."""
+    body = payload if isinstance(payload, dict) else {}
+    code = _code(body)
     message = body.get("message") or body.get("msg") or body.get("errMsg") or ""
 
     # A revoked refresh token answers HTTP 424 with code 401.
@@ -322,7 +387,7 @@ def _parse_response(path: str, http_status: int, payload: Any) -> dict[str, Any]
         raise RequestRefusedError(f"{path}: code {code}: {message}", code=code)
 
     data = body.get("data")
-    if not isinstance(data, dict):
+    if data is None:
         raise ApiError(f"{path}: response has no data", code=code)
     return data
 
@@ -398,6 +463,7 @@ __all__ = [
     "APIG_APP_SECRET",
     "ApigSigner",
     "IamClient",
+    "LoginResult",
     "TokenManager",
     "TokenSet",
     "normalize_phone",

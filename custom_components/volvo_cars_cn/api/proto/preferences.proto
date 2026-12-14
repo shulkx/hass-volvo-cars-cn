@@ -1,0 +1,27 @@
+// Car preferences: the nickname the user gave the car in the official app.
+//
+// Service: car_preferences.CarPreferences/GetPreferences (unary) and
+// UpdatePreferences (unary), on the vehicle state host.
+
+syntax = "proto3";
+
+package volvo_cars_cn.car_preferences;
+
+message Preferences {
+  string nickname = 1;
+}
+
+message GetPreferencesRequest {
+  string vin = 1;
+}
+
+message GetPreferencesResponse {
+  Preferences preferences = 1;
+}
+
+message UpdatePreferencesRequest {
+  string vin = 1;
+  Preferences preferences = 2;
+}
+
+message UpdatePreferencesResponse {}

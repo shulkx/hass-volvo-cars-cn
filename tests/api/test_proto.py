@@ -19,6 +19,7 @@ from custom_components.volvo_cars_cn.api.proto import (
     odometer_pb2,
     pre_cleaning_pb2,
 )
+from custom_components.volvo_cars_cn.api.services import state_of
 
 from .fakes import TEST_VIN
 
@@ -103,6 +104,15 @@ def test_fuel() -> None:
     assert f.average_fuel_consumption_liters_per_100_km == 8.25
     assert f.fuel_amount_liters == 31.5
     assert f.distance_to_empty_miles == 323
+
+
+def test_state_of() -> None:
+    """The state is field 3; without it the state is empty."""
+    response = fuel_pb2.GetFuelResponse.FromString(state_response(f_float(4, 31.5)))
+    assert state_of(response) == fuel_pb2.Fuel(fuel_amount_liters=31.5)
+    assert state_of(fuel_pb2.GetFuelResponse(vin=TEST_VIN)) == fuel_pb2.Fuel()
+    location = location_pb2.LastKnownLocation(vin=TEST_VIN)
+    assert state_of(location) is location
 
 
 def test_odometer() -> None:

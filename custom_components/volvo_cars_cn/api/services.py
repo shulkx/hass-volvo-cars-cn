@@ -23,6 +23,7 @@ from .proto import (
     location_pb2,
     odometer_pb2,
     pre_cleaning_pb2,
+    preferences_pb2,
 )
 
 
@@ -122,6 +123,29 @@ SUBSCRIBED_SOURCES: tuple[DataSource, ...] = (
 def status_request(source: DataSource, vin: str) -> Message:
     """Build the request for a state source."""
     return STATUS_METHODS[source].request_type(vin=vin)
+
+
+def state_of(response: Message) -> Message:
+    """Return the state part of a state response.
+
+    State responses carry the state in field 3. When the car has sent
+    nothing for a source, the state is empty (all defaults); entities decide
+    what that means (pre-cleaning that never ran is off, fuel is unknown).
+    The location stream sends the state itself.
+    """
+    field = response.DESCRIPTOR.fields_by_number.get(3)
+    if field is None or field.message_type is None:
+        return response
+    return getattr(response, field.name)
+
+
+# The nickname the user gave the car in the official app.
+GET_PREFERENCES = Method(
+    "/car_preferences.CarPreferences/GetPreferences",
+    preferences_pb2.GetPreferencesRequest,
+    preferences_pb2.GetPreferencesResponse,
+    server_streaming=False,
+)
 
 
 def _invocation(name: str) -> Method:

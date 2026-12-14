@@ -1,0 +1,121 @@
+rules:
+  # Bronze
+  action-setup:
+    status: exempt
+    comment: The integration registers no actions.
+  appropriate-polling:
+    status: exempt
+    comment: Nothing is polled; state arrives over server-pushed streams.
+  brands:
+    status: todo
+    comment: No brand images yet.
+  common-modules: done
+  config-flow-test-coverage: done
+  config-flow: done
+  dependency-transparency:
+    status: done
+    comment: >-
+      grpcio and protobuf are open source and published on PyPI; the API
+      layer lives in this repository.
+  docs-actions:
+    status: exempt
+    comment: The integration registers no actions.
+  docs-high-level-description: done
+  docs-installation-instructions:
+    status: todo
+    comment: The README has no installation steps yet.
+  docs-removal-instructions:
+    status: todo
+    comment: The README has no removal steps yet.
+  entity-event-setup:
+    status: exempt
+    comment: Entities only listen to the coordinator.
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup: done
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions: done
+  config-entry-unloading: done
+  docs-configuration-parameters:
+    status: exempt
+    comment: There is no options flow.
+  docs-installation-parameters:
+    status: todo
+    comment: The README does not describe the login fields yet.
+  entity-unavailable:
+    status: todo
+    comment: >-
+      Entities are unavailable before the first state, for sources the car
+      does not support and after a stream lost the session. During a long
+      outage (stream in backoff) they keep the last state; this needs a grace
+      period.
+  integration-owner: done
+  log-when-unavailable:
+    status: todo
+    comment: >-
+      Entities keep the last reported state while a stream reconnects; stream
+      problems are only logged at debug level and shown in diagnostics.
+  parallel-updates: done
+  reauthentication-flow: done
+  test-coverage: done
+
+  # Gold
+  devices: done
+  diagnostics: done
+  discovery-update-info:
+    status: exempt
+    comment: Cloud service; nothing to discover.
+  discovery:
+    status: exempt
+    comment: Cloud service; nothing to discover.
+  docs-data-update: done
+  docs-examples:
+    status: todo
+    comment: No automation examples yet.
+  docs-known-limitations: done
+  docs-supported-devices:
+    status: todo
+    comment: Only tested on one car with the Sensus head unit; not documented yet.
+  docs-supported-functions:
+    status: todo
+    comment: The README does not list the entities yet.
+  docs-troubleshooting:
+    status: todo
+    comment: No troubleshooting section yet.
+  docs-use-cases:
+    status: todo
+    comment: No use cases section yet.
+  dynamic-devices:
+    status: todo
+    comment: Cars bound to the account later only appear after reloading the entry.
+  entity-category:
+    status: done
+    comment: >-
+      Evaluated: every entity so far is a primary control or state of the car;
+      the refresh button is a user action, not a setting or diagnostic.
+  entity-device-class: done
+  entity-disabled-by-default:
+    status: done
+    comment: >-
+      Evaluated: no entity so far is noisy or rarely used.
+  entity-translations: done
+  exception-translations: done
+  icon-translations: done
+  reconfiguration-flow:
+    status: todo
+    comment: No reconfigure step yet.
+  repair-issues:
+    status: exempt
+    comment: The only issue the user can fix is a lost login, handled by reauthentication.
+  stale-devices: done
+
+  # Platinum
+  async-dependency: done
+  inject-websession: done
+  strict-typing:
+    status: todo
+    comment: mypy does not run in CI yet.

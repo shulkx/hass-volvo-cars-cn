@@ -18,10 +18,11 @@ from typing import Final
 import grpc
 from google.protobuf.message import Message
 
-from .client import NOT_SUPPORTED_CODES, GrpcClient, mask_vin
+from .client import NOT_SUPPORTED_CODES, GrpcClient, ended_by_close, mask_vin
 from .errors import (
     COMMAND_STATUS_KEYS,
     AuthenticationError,
+    ClientClosedError,
     CommandError,
     CommandTimeoutError,
     NotSupportedError,
@@ -125,6 +126,10 @@ async def async_invoke(
                     response=last,
                 ) from err
             _LOGGER.debug("%s: stream ended with %s after the final status", name, code.name)
+        except asyncio.CancelledError:
+            if ended_by_close(client):
+                raise ClientClosedError(f"{name}: the client was closed") from None
+            raise
         finally:
             if call is not None and not call.done():
                 call.cancel()
@@ -195,7 +200,9 @@ class VehicleCommands:
         return await self._invoke(Invocation.UNLOCK, request, **kwargs)
 
     async def async_honk_flash(
-        self, kind: int = invocation_pb2.HONK_AND_FLASH, **kwargs
+        self,
+        kind: invocation_pb2.HonkFlashType = invocation_pb2.HONK_AND_FLASH,
+        **kwargs,
     ) -> CommandResult:
         """Honk and/or flash."""
         request = invocation_pb2.HonkFlashRequest(request=self._base(), honk_flash_type=kind)

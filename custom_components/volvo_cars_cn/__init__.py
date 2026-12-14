@@ -1,9 +1,132 @@
-"""The Volvo Cars CN integration.
+"""The Volvo Cars CN integration."""
 
-Work in progress: only the API layer (api/) exists so far. Config flow and
-entities come next, once the entity ID scheme is decided.
-"""
+from __future__ import annotations
 
-from .const import DOMAIN
+from dataclasses import dataclass
+import logging
 
-__all__ = ["DOMAIN"]
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .api.account import AccountClient, Vehicle
+from .api.auth import IamClient, TokenManager, TokenSet
+from .api.client import GrpcClient, mask_vin
+from .api.errors import AuthenticationError, ServiceError, VolvoError
+from .const import CONF_TOKENS, CONF_VEHICLE_NAMES, DOMAIN, PLATFORMS
+from .coordinator import VolvoVehicleCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+
+@dataclass
+class VolvoRuntimeData:
+    """Objects of one account (config entry)."""
+
+    client: GrpcClient
+    tokens: TokenManager
+    coordinators: dict[str, VolvoVehicleCoordinator]
+
+
+type VolvoConfigEntry = ConfigEntry[VolvoRuntimeData]
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> bool:
+    """Set up the cars of one account."""
+    iam = IamClient(async_get_clientsession(hass))
+
+    @callback
+    def _async_save_tokens(tokens: TokenSet) -> None:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_TOKENS: tokens.as_dict()}
+        )
+
+    tokens = TokenManager(
+        iam, TokenSet.from_dict(entry.data[CONF_TOKENS]), on_refresh=_async_save_tokens
+    )
+    client = GrpcClient(tokens)
+    account = AccountClient(iam, tokens, client)
+
+    try:
+        vehicles = await account.async_get_vehicles()
+        names = {
+            vehicle.vin: await _async_device_name(hass, entry, account, vehicle)
+            for vehicle in vehicles
+        }
+    except AuthenticationError as err:
+        await client.async_close()
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="auth_failed"
+        ) from err
+    except VolvoError as err:
+        await client.async_close()
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"error": str(err)},
+        ) from err
+    if not vehicles:
+        # Possibly a glitch in the car list: keep the devices and try again.
+        await client.async_close()
+        raise ConfigEntryNotReady(translation_domain=DOMAIN, translation_key="no_vehicles")
+
+    coordinators = {
+        vehicle.vin: VolvoVehicleCoordinator(hass, entry, client, vehicle, names[vehicle.vin])
+        for vehicle in vehicles
+    }
+    entry.runtime_data = VolvoRuntimeData(client, tokens, coordinators)
+    _async_remove_stale_devices(hass, entry, set(coordinators))
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    for coordinator in coordinators.values():
+        coordinator.async_start()
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> bool:
+    """Unload: stop the streams and close the channels."""
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload_ok:
+        for coordinator in entry.runtime_data.coordinators.values():
+            await coordinator.async_stop()
+        await entry.runtime_data.client.async_close()
+    return unload_ok
+
+
+async def _async_device_name(
+    hass: HomeAssistant, entry: VolvoConfigEntry, account: AccountClient, vehicle: Vehicle
+) -> str:
+    """Name chosen in the config flow, else the app nickname, else brand and series.
+
+    If the nickname cannot be read, the device keeps its current name.
+    """
+    if name := entry.data.get(CONF_VEHICLE_NAMES, {}).get(vehicle.vin):
+        return name
+    try:
+        nickname = await account.async_get_nickname(vehicle.vin)
+    except ServiceError as err:
+        _LOGGER.debug("Cannot read the nickname of %s: %s", mask_vin(vehicle.vin), err)
+        device = dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, vehicle.vin), entry.entry_id
+        )
+        if device is not None and device.name:
+            return device.name
+        return vehicle.default_name
+    return nickname or vehicle.default_name
+
+
+@callback
+def _async_remove_stale_devices(
+    hass: HomeAssistant, entry: VolvoConfigEntry, vins: set[str]
+) -> None:
+    """Remove the devices of cars no longer bound to the account."""
+    registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+        device_vins = {key for domain, key in device.identifiers if domain == DOMAIN}
+        if device_vins and device_vins.isdisjoint(vins):
+            _LOGGER.debug(
+                "Removing device of %s", ", ".join(mask_vin(vin) for vin in device_vins)
+            )
+            registry.async_remove_device(device.id)

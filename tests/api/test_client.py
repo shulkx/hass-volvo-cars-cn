@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import grpc
@@ -10,6 +11,7 @@ import pytest
 from custom_components.volvo_cars_cn.api.client import CHANNEL_OPTIONS, GrpcClient, mask_vin
 from custom_components.volvo_cars_cn.api.errors import (
     AuthenticationError,
+    ClientClosedError,
     NotSupportedError,
     ServiceError,
 )
@@ -58,6 +60,8 @@ class FakeMultiCallable:
         async def respond():
             if isinstance(answer, BaseException):
                 raise answer
+            if callable(answer):  # a coroutine function that acts during the call
+                return await answer()
             return answer
 
         return respond()
@@ -220,3 +224,55 @@ async def test_real_channel_options_are_accepted() -> None:
         str(Host.STATUS), grpc.ssl_channel_credentials(), options=CHANNEL_OPTIONS
     )
     await channel.close()
+
+
+async def test_closed_client_opens_no_calls() -> None:
+    h = Harness()
+    await h.client.async_close()
+
+    assert h.client.closed
+    request = status_request(DataSource.EXTERIOR, TEST_VIN)
+    with pytest.raises(ClientClosedError):
+        await h.client.async_open_stream(STATUS_METHODS[DataSource.EXTERIOR], request, TEST_VIN)
+    with pytest.raises(ClientClosedError):
+        await h.client.async_call(
+            STATUS_METHODS[DataSource.HEALTH], status_request(DataSource.HEALTH, TEST_VIN), TEST_VIN
+        )
+    assert not h.channels  # no channel was opened again
+
+
+async def test_call_ended_by_close() -> None:
+    """grpc.aio ends calls of a closed channel with CancelledError."""
+    h = Harness()
+
+    async def close_during_call() -> Any:
+        await h.client.async_close()
+        raise asyncio.CancelledError
+
+    h.answers.append(close_during_call)
+    with pytest.raises(ClientClosedError):
+        await h.client.async_call(
+            STATUS_METHODS[DataSource.HEALTH], status_request(DataSource.HEALTH, TEST_VIN), TEST_VIN
+        )
+
+
+async def test_cancelled_call_still_cancels() -> None:
+    """Cancelling the caller's task is not turned into an error."""
+    h = Harness()
+    started = asyncio.Event()
+
+    async def hang() -> Any:
+        started.set()
+        await asyncio.Event().wait()
+
+    h.answers.append(hang)
+    task = asyncio.create_task(
+        h.client.async_call(
+            STATUS_METHODS[DataSource.HEALTH], status_request(DataSource.HEALTH, TEST_VIN), TEST_VIN
+        )
+    )
+    await started.wait()
+    await h.client.async_close()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task

@@ -1,0 +1,169 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Log in with your Volvo Cars account",
+        "description": "Use the phone number and password of the China \"沃尔沃汽车\" app.\n\nThe account has only one app session: logging in here signs the phone app out, and logging in on the phone again signs Home Assistant out.",
+        "data": {
+          "phone": "Phone number",
+          "password": "Password"
+        },
+        "data_description": {
+          "phone": "Mainland China mobile number, with or without +86.",
+          "password": "The password is only used to log in and is not stored."
+        }
+      },
+      "name_vehicle": {
+        "title": "Name this car",
+        "description": "Several cars on this account would get the same name. Give this one its own name; entity IDs are made from it.\n\nCar: {model}\nPlate: {plate}",
+        "data": {
+          "name": "Name"
+        },
+        "data_description": {
+          "name": "The device name of this car in Home Assistant."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Log in again",
+        "description": "The login for {phone} is no longer valid, usually because the phone app logged in again. Logging in again here signs the phone app out.",
+        "data": {
+          "password": "Password"
+        },
+        "data_description": {
+          "password": "The password is only used to log in and is not stored."
+        }
+      }
+    },
+    "error": {
+      "invalid_phone": "Enter a valid phone number.",
+      "invalid_auth": "Wrong phone number or password.",
+      "cannot_connect": "Could not reach the Volvo Cars servers. Try again later.",
+      "unknown": "Unexpected error. See the logs for details."
+    },
+    "abort": {
+      "already_configured": "This account is already set up.",
+      "no_vehicles": "No cars are bound to this account.",
+      "reauth_successful": "Logged in again.",
+      "wrong_account": "This is a different account than the one set up before."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "front_left_door": {
+        "name": "Front left door"
+      },
+      "front_right_door": {
+        "name": "Front right door"
+      },
+      "rear_left_door": {
+        "name": "Rear left door"
+      },
+      "rear_right_door": {
+        "name": "Rear right door"
+      },
+      "front_left_window": {
+        "name": "Front left window"
+      },
+      "front_right_window": {
+        "name": "Front right window"
+      },
+      "rear_left_window": {
+        "name": "Rear left window"
+      },
+      "rear_right_window": {
+        "name": "Rear right window"
+      },
+      "hood": {
+        "name": "Hood"
+      },
+      "tailgate": {
+        "name": "Tailgate"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Refresh vehicle status"
+      }
+    },
+    "lock": {
+      "lock": {
+        "name": "Lock"
+      }
+    },
+    "sensor": {
+      "fuel_amount": {
+        "name": "Fuel amount"
+      },
+      "distance_to_empty": {
+        "name": "Distance to empty"
+      }
+    },
+    "switch": {
+      "pre_cleaning": {
+        "name": "Air purification"
+      }
+    }
+  },
+  "exceptions": {
+    "auth_failed": {
+      "message": "The login is no longer valid. Log in again from the integration page."
+    },
+    "cannot_connect": {
+      "message": "Could not reach the Volvo Cars servers: {error}"
+    },
+    "not_supported": {
+      "message": "This car does not support this function."
+    },
+    "command_failed": {
+      "message": "The command failed."
+    },
+    "command_timeout": {
+      "message": "The car did not respond in time."
+    },
+    "service_error": {
+      "message": "The Volvo Cars servers returned an error."
+    },
+    "no_response": {
+      "message": "The Volvo Cars servers did not answer the command."
+    },
+    "no_final_status": {
+      "message": "The command ended without a result from the car."
+    },
+    "unknown_error": {
+      "message": "The command failed for an unknown reason."
+    },
+    "car_offline": {
+      "message": "The car is offline."
+    },
+    "delivery_timeout": {
+      "message": "The command could not be delivered to the car in time."
+    },
+    "response_timeout": {
+      "message": "The car did not respond in time."
+    },
+    "unknown_car_error": {
+      "message": "The car reported an unknown error."
+    },
+    "privacy_enabled": {
+      "message": "Privacy mode is on in the car."
+    },
+    "wrong_usage_mode": {
+      "message": "The car cannot do this in its current mode, for example while driving."
+    },
+    "invocation_specific_error": {
+      "message": "The car refused the command."
+    },
+    "conflicting_invocation": {
+      "message": "Another command is still running on the car."
+    },
+    "lock_door_open": {
+      "message": "Cannot lock: a door is open."
+    },
+    "no_vehicles": {
+      "message": "No cars are bound to this account. Home Assistant will try again."
+    },
+    "client_closed": {
+      "message": "The integration was reloaded before the car confirmed the command. Check the car's state before trying again."
+    }
+  }
+}

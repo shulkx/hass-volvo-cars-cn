@@ -31,9 +31,14 @@
 |---|---|
 | 登录 | `POST /app/iam/api/v1/auth`，JSON `{"authType": "password", "phoneNumber": "0086<手机号>", "password": "<密码>"}` |
 | 刷新令牌 | `GET /app/iam/api/v1/refreshToken?refreshToken=<refreshToken>` |
+| 车辆列表 | `GET /app/account/vehicles/api/v1/owner/listBindCar`，带 `authorization: Bearer <accessToken>` |
 
 - 回包是 `{code, success, message, data}`。成功时 `success` 为 true（没有这个字段时看 `code` 是不是 200 或 0）。
-- `data` 里有 `accessToken`、`refreshToken`、`globalAccessToken`、`expiresIn` 等。
+- 登录和刷新的 `data` 里有 `accessToken`、`refreshToken`、`globalAccessToken`、`expiresIn` 等。登录回包还有 `userId`、`memberId`、`customerId` 等账号标识，集成用第一个非空的做配置条目的唯一 ID。
+- 车辆列表的 `data` 是数组，每辆车有 `vinCode`、`seriesName`（车系）、`modelName`、`modelYear`、`licencePlate` 等。
+- 带令牌的请求遇到下面任一情况，说明 accessToken 过期了，要刷新令牌后重发（和 App 一样）：
+  - 响应头 `X-Ca-Error-Code: A403JE`；
+  - 正文的 `resultCode`、`code` 或 `errCode` 是 `40105`、`10001` 或 `App300008`。
 - 每个请求都带这些请求头：
   - `X-Ca-Timestamp`（毫秒）、`X-Ca-Version: 1.0`、`platform: android`、`apikey: volvoKey`；
   - `Content-Type` 和 `Accept` 都是 `application/json; charset=utf-8`；
@@ -78,6 +83,7 @@
 | `services.vehiclestates.parkingclimatization.ParkingClimatizationService/GetParkingClimatization` | 驻车空调状态 2 | 实测车辆不支持远程空调 |
 | `dtlinternet.DtlInternetService/StreamLastKnownLocations`（位置主机，请求 `{1: VIN}`） | 经度 2、纬度 3。定义里还有：VIN 1；时间戳 4（uint64，单位未确认）；位置 5 `{1: 经度, 2: 纬度, 3: 时间}` | 坐标是 GCJ-02，集成里转换成 WGS84 |
 | `voc_subscriptions.VocSubscriptions/GetPremiumSubscription`（请求 `{1: VIN}`） | 订阅类型、起止日期 | 一元调用 |
+| `car_preferences.CarPreferences/GetPreferences`（请求 `{1: VIN}`） | `{1: {1: 车辆昵称}}` | 一元调用。昵称是用户在 App 里给车起的名字，集成用它做设备名。`UpdatePreferences` 改昵称（`{1: VIN, 2: {1: 昵称}}`），集成不用 |
 
 国内没有部署（返回 gRPC 12，消息 `RNF`）：
 
