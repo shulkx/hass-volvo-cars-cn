@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import json
+from unittest.mock import MagicMock
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.components.diagnostics import (
@@ -10,9 +12,11 @@ from pytest_homeassistant_custom_component.components.diagnostics import (
 )
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
+from custom_components.volvo_cars_cn.api.commands import CommandRecord
 from custom_components.volvo_cars_cn.api.proto import location_pb2
 from custom_components.volvo_cars_cn.api.services import DataSource
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from .conftest import TEST_PHONE, TEST_VIN, StreamHub, fuel, locked, setup_integration
 
@@ -51,3 +55,30 @@ async def test_diagnostics(
     assert vehicle["streams"]["exterior"]["state"] == "open"
     assert vehicle["state"]["fuel"]["fuel_amount_liters"] == 40.0
     assert vehicle["state"]["location"]["longitude"] == "**REDACTED**"
+    assert vehicle["last_command"] is None
+    assert vehicle["ready_to_unlock_until"] is None
+
+
+async def test_diagnostics_last_command(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_api: StreamHub,
+    mock_commands: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The last command and a ready-to-unlock window show up."""
+    await setup_integration(hass, mock_config_entry)
+    mock_commands.last_command = CommandRecord(
+        "Unlock", 1_700_000_000.0, "SUCCESS", ("SENT", "SUCCESS"),
+        "WAITING_FOR_PULL_TRUNK_HANDLE", 1_700_000_120_000,
+    )
+    coordinator = mock_config_entry.runtime_data.coordinators[TEST_VIN]
+    coordinator.async_start_ready_to_unlock(dt_util.utcnow() + timedelta(minutes=2))
+
+    result = await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
+
+    vehicle = result["vehicles"][0]
+    assert vehicle["last_command"]["outcome"] == "SUCCESS"
+    assert vehicle["last_command"]["message"] == "WAITING_FOR_PULL_TRUNK_HANDLE"
+    assert vehicle["last_command"]["ready_to_unlock_until"] == 1_700_000_120_000
+    assert vehicle["ready_to_unlock_until"] is not None

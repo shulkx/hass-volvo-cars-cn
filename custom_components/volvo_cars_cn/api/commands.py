@@ -13,6 +13,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 import logging
+import time
 from typing import Final
 
 import grpc
@@ -26,6 +27,7 @@ from .errors import (
     CommandError,
     CommandTimeoutError,
     NotSupportedError,
+    VolvoError,
 )
 from .proto import invocation_pb2
 from .services import Invocation, Method
@@ -51,6 +53,27 @@ class CommandResult:
     statuses: tuple[int, ...]
     # The last response message, e.g. UnlockResponse with ready_to_unlock_until.
     response: Message
+
+
+@dataclass(frozen=True, slots=True)
+class CommandRecord:
+    """The last command sent to a car, for diagnostics.
+
+    ``outcome`` is "SUCCESS" or the reason it failed (a translation key or
+    an error type). ``ready_to_unlock_until`` is the unlock deadline in ms,
+    for an unlock the car answered with "ready to unlock".
+    """
+
+    name: str
+    sent_at: float
+    outcome: str
+    statuses: tuple[str, ...]
+    message: str
+    ready_to_unlock_until: int | None = None
+
+
+def _status_name(status: int) -> str:
+    return Status.Name(status) if status in Status.values() else str(status)
 
 
 def _invocation_response(message: Message) -> invocation_pb2.InvocationResponse:
@@ -89,8 +112,7 @@ async def async_invoke(
                     statuses.append(status)
                     last = message
                     _LOGGER.debug(
-                        "%s for %s: %s", name, mask_vin(vin), Status.Name(status)
-                        if status in Status.values() else status,
+                        "%s for %s: %s", name, mask_vin(vin), _status_name(status)
                     )
                     if on_status is not None:
                         on_status(status)
@@ -161,7 +183,7 @@ def _result(name: str, last: Message | None, statuses: list[int]) -> CommandResu
             translation_key="no_final_status",
             response=last,
         )
-    status_name = Status.Name(status) if status in Status.values() else str(status)
+    status_name = _status_name(status)
     raise CommandError(
         f"{name} failed: {status_name} {response.message}".rstrip(),
         status=status,
@@ -176,12 +198,37 @@ class VehicleCommands:
     def __init__(self, client: GrpcClient, vin: str) -> None:
         self._client = client
         self._vin = vin
+        self.last_command: CommandRecord | None = None
 
     def _base(self) -> invocation_pb2.InvocationRequest:
         return invocation_pb2.InvocationRequest(vin=self._vin)
 
     async def _invoke(self, method: Method, request: Message, **kwargs) -> CommandResult:
-        return await async_invoke(self._client, method, request, self._vin, **kwargs)
+        sent_at = time.time()
+        try:
+            result = await async_invoke(self._client, method, request, self._vin, **kwargs)
+        except CommandError as err:
+            response = err.response
+            self.last_command = CommandRecord(
+                method.name,
+                sent_at,
+                err.translation_key,
+                () if err.status is None else (_status_name(err.status),),
+                "" if response is None else _invocation_response(response).message,
+            )
+            raise
+        except VolvoError as err:
+            self.last_command = CommandRecord(method.name, sent_at, type(err).__name__, (), "")
+            raise
+        self.last_command = CommandRecord(
+            method.name,
+            sent_at,
+            "SUCCESS",
+            tuple(_status_name(status) for status in result.statuses),
+            result.message,
+            getattr(result.response, "ready_to_unlock_until", 0) or None,
+        )
+        return result
 
     async def async_lock(self, *, reduced_guard: bool = False, **kwargs) -> CommandResult:
         """Lock. A door left open ends in INVOCATION_SPECIFIC_ERROR."""

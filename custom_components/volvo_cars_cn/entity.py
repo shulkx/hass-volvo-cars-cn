@@ -148,14 +148,15 @@ class VolvoTargetEntity(VolvoEntity):
         self._clear_target()
         self._target = target
         self.async_write_ha_state()
-        succeeded = False
+        result: CommandResult | None = None
         try:
-            await self.async_run_command(command, translation_keys=translation_keys)
-            succeeded = True
+            result = await self.async_run_command(command, translation_keys=translation_keys)
         finally:
-            if not succeeded:
+            if result is None:
                 self._clear_target()
                 self.async_write_ha_state()
+        if self._async_command_succeeded(target, result):
+            return
         if self._target is None:
             return  # the state push arrived while the command ran
         if self.reported_state == target:
@@ -165,6 +166,15 @@ class VolvoTargetEntity(VolvoEntity):
         self._cancel_timeout = async_call_later(
             self.hass, CONFIRM_TIMEOUT, self._async_confirm_timeout
         )
+
+    @callback
+    def _async_command_succeeded(self, target: bool, result: CommandResult) -> bool:
+        """React to the command's result before waiting for the state push.
+
+        Return True when the result settles the state itself, so no
+        confirmation is awaited.
+        """
+        return False
 
     @callback
     def _async_confirm_timeout(self, _now: datetime) -> None:

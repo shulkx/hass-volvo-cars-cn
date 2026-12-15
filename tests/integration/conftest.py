@@ -178,6 +178,7 @@ def mock_streams() -> Generator[StreamHub]:
 def mock_commands() -> Generator[MagicMock]:
     """Car commands; each succeeds unless a test says otherwise."""
     commands = MagicMock()
+    commands.last_command = None
     result = CommandResult(command_id="cmd", message="SUCCESS", statuses=[6], response=None)
     for name in (
         "async_lock",

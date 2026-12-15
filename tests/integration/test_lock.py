@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
+from custom_components.volvo_cars_cn.api.commands import CommandResult
 from custom_components.volvo_cars_cn.api.errors import (
     AuthenticationError,
     ClientClosedError,
@@ -19,7 +20,7 @@ from custom_components.volvo_cars_cn.api.errors import (
     NotSupportedError,
     ServiceError,
 )
-from custom_components.volvo_cars_cn.api.proto import exterior_pb2
+from custom_components.volvo_cars_cn.api.proto import exterior_pb2, invocation_pb2
 from custom_components.volvo_cars_cn.api.services import DataSource
 from custom_components.volvo_cars_cn.const import DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockState
@@ -34,10 +35,12 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from .conftest import TEST_VIN, StreamHub, locked, setup_integration
 
 ENTITY_ID = "lock.volvo_xc60_lock"
+DEADLINE = "sensor.volvo_xc60_ready_to_unlock_until"
 LockStatus = exterior_pb2.Exterior.LockStatus
 UNLOCKED = LockStatus.LOCK_STATUS_UNLOCKED
 
@@ -201,4 +204,135 @@ async def test_lock_when_already_locked(
     await _call(hass, SERVICE_LOCK)
 
     mock_commands.async_lock.assert_awaited_once()
+    assert hass.states.get(ENTITY_ID).state == LockState.LOCKED
+
+
+def _ready_to_unlock(seconds: float) -> CommandResult:
+    """An unlock result: the car waits for the tailgate handle for ``seconds``."""
+    until = dt_util.utcnow() + timedelta(seconds=seconds)
+    response = invocation_pb2.UnlockResponse(
+        response=invocation_pb2.InvocationResponse(
+            status=invocation_pb2.SUCCESS, message="WAITING_FOR_PULL_TRUNK_HANDLE"
+        ),
+        ready_to_unlock_until=int(until.timestamp() * 1000),
+    )
+    return CommandResult("cmd", "WAITING_FOR_PULL_TRUNK_HANDLE", (1, 6), response)
+
+
+async def _tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float) -> None:
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+@pytest.fixture
+async def ready(
+    hass: HomeAssistant,
+    loaded: StreamHub,
+    mock_commands: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> StreamHub:
+    """The car is locked and was just unlocked into a two-minute window."""
+    loaded.push(DataSource.EXTERIOR, locked())
+    await hass.async_block_till_done()
+
+    async def unlock() -> CommandResult:
+        # Until the server answers, the lock shows that it is working on it.
+        assert hass.states.get(ENTITY_ID).state == LockState.UNLOCKING
+        return _ready_to_unlock(120)
+
+    mock_commands.async_unlock.side_effect = unlock
+    await _call(hass, SERVICE_UNLOCK)
+    return loaded
+
+
+async def test_ready_to_unlock_shows_unlocked_for_two_minutes(
+    hass: HomeAssistant,
+    ready: StreamHub,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """While the tailgate handle unlocks the car, the lock shows unlocked."""
+    assert hass.states.get(ENTITY_ID).state == LockState.UNLOCKED
+    deadline = dt_util.utcnow() + timedelta(seconds=120)
+    assert hass.states.get(DEADLINE).state == deadline.isoformat(timespec="seconds")
+
+    # The snapshot a reopened stream sends still says locked: no change.
+    ready.push(DataSource.EXTERIOR, locked())
+    await hass.async_block_till_done()
+    await _tick(hass, freezer, 119)
+    assert hass.states.get(ENTITY_ID).state == LockState.UNLOCKED
+
+    # Nobody pulled the handle: the car stays locked.
+    await _tick(hass, freezer, 2)
+    assert hass.states.get(ENTITY_ID).state == LockState.LOCKED
+    assert hass.states.get(DEADLINE).state == STATE_UNKNOWN
+    assert "did not report the new state" not in caplog.text
+
+
+async def test_ready_to_unlock_ends_when_the_car_unlocks(
+    hass: HomeAssistant, ready: StreamHub, freezer: FrozenDateTimeFactory
+) -> None:
+    """Pulling the handle unlocks the car; the lock then follows the car."""
+    ready.push(DataSource.EXTERIOR, locked(central_lock=UNLOCKED))
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == LockState.UNLOCKED
+    assert hass.states.get(DEADLINE).state == STATE_UNKNOWN
+
+    await _tick(hass, freezer, 121)
+    assert hass.states.get(ENTITY_ID).state == LockState.UNLOCKED
+
+
+async def test_lock_during_ready_to_unlock(
+    hass: HomeAssistant, ready: StreamHub, mock_commands: MagicMock
+) -> None:
+    """Locking ends the window once the car confirms it."""
+
+    async def lock() -> CommandResult:
+        assert hass.states.get(ENTITY_ID).state == LockState.LOCKING
+        return mock_commands.async_lock.return_value
+
+    mock_commands.async_lock.side_effect = lock
+    await _call(hass, SERVICE_LOCK)
+
+    assert hass.states.get(ENTITY_ID).state == LockState.LOCKED
+    assert hass.states.get(DEADLINE).state == STATE_UNKNOWN
+
+
+async def test_lock_fails_during_ready_to_unlock(
+    hass: HomeAssistant, ready: StreamHub, mock_commands: MagicMock
+) -> None:
+    """A failed lock leaves the window as it was."""
+    mock_commands.async_lock.side_effect = CommandError(
+        "offline", status=2, translation_key="car_offline"
+    )
+    with pytest.raises(HomeAssistantError):
+        await _call(hass, SERVICE_LOCK)
+
+    assert hass.states.get(ENTITY_ID).state == LockState.UNLOCKED
+    assert hass.states.get(DEADLINE).state != STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(("seconds", "window"), [(-5, None), (3600, 300)])
+async def test_ready_to_unlock_odd_deadlines(
+    hass: HomeAssistant,
+    loaded: StreamHub,
+    mock_commands: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    seconds: float,
+    window: float | None,
+) -> None:
+    """A deadline in the past gives no window; a far one is cut to 5 minutes."""
+    loaded.push(DataSource.EXTERIOR, locked())
+    await hass.async_block_till_done()
+    mock_commands.async_unlock.return_value = _ready_to_unlock(seconds)
+
+    await _call(hass, SERVICE_UNLOCK)
+
+    if window is None:
+        assert hass.states.get(ENTITY_ID).state == LockState.LOCKED
+        assert hass.states.get(DEADLINE).state == STATE_UNKNOWN
+        return
+    assert hass.states.get(ENTITY_ID).state == LockState.UNLOCKED
+    await _tick(hass, freezer, window + 1)
     assert hass.states.get(ENTITY_ID).state == LockState.LOCKED

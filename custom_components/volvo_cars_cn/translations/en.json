@@ -110,6 +110,9 @@
       },
       "pre_cleaning_end_time": {
         "name": "Air purification end time"
+      },
+      "ready_to_unlock_until": {
+        "name": "Ready to unlock until"
       }
     },
     "switch": {

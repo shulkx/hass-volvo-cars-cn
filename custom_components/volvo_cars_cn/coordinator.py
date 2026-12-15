@@ -9,22 +9,26 @@ docs/design.md. Snapshots and pushes both replace the source's state here.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from functools import partial
 import logging
 from typing import TYPE_CHECKING
 
 from google.protobuf.message import Message
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
 
 from .api.account import Vehicle
 from .api.client import GrpcClient, mask_vin
 from .api.commands import VehicleCommands
 from .api.errors import AuthenticationError
+from .api.proto import exterior_pb2
 from .api.services import DataSource, state_of
 from .api.streams import StatusStream
-from .const import DOMAIN
+from .const import DOMAIN, READY_TO_UNLOCK_MAX
 
 if TYPE_CHECKING:
     from . import VolvoConfigEntry
@@ -39,6 +43,8 @@ SUBSCRIBED_SOURCES: tuple[DataSource, ...] = (
 )
 
 type VehicleData = dict[DataSource, Message]
+
+UNLOCKED = exterior_pb2.Exterior.LockStatus.LOCK_STATUS_UNLOCKED
 
 
 class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
@@ -82,6 +88,10 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
             for source in SUBSCRIBED_SOURCES
         }
         self._tasks: list[asyncio.Task[None]] = []
+        # Set while the car waits for the tailgate handle after a remote
+        # unlock ("ready to unlock"); see async_start_ready_to_unlock.
+        self.ready_to_unlock_until: datetime | None = None
+        self._cancel_ready_to_unlock: CALLBACK_TYPE | None = None
 
     @callback
     def async_start(self) -> None:
@@ -104,8 +114,52 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
 
     async def async_shutdown(self) -> None:
         """Stop the streams when Home Assistant or the entry shuts down."""
+        self._async_cancel_ready_to_unlock_timer()
         await self.async_stop()
         await super().async_shutdown()
+
+    @callback
+    def async_start_ready_to_unlock(self, until: datetime) -> None:
+        """The car waits for the tailgate handle to be pulled until ``until``.
+
+        Some cars answer a remote unlock with "ready to unlock" instead of
+        unlocking: whoever pulls the tailgate handle before the deadline (two
+        minutes) unlocks the car; otherwise it stays locked. The window ends
+        at the deadline, or earlier when the car reports itself unlocked.
+        """
+        self._async_cancel_ready_to_unlock_timer()
+        now = dt_util.utcnow()
+        until = min(until, now + READY_TO_UNLOCK_MAX)
+        if until <= now:
+            self.ready_to_unlock_until = None
+        else:
+            self.ready_to_unlock_until = until
+            self._cancel_ready_to_unlock = async_track_point_in_utc_time(
+                self.hass, self._async_ready_to_unlock_expired, until
+            )
+        self.async_update_listeners()
+
+    @callback
+    def async_end_ready_to_unlock(self) -> None:
+        """End a ready-to-unlock window, e.g. when the car is locked."""
+        if self.ready_to_unlock_until is None:
+            return
+        self._async_cancel_ready_to_unlock_timer()
+        self.ready_to_unlock_until = None
+        self.async_update_listeners()
+
+    @callback
+    def _async_ready_to_unlock_expired(self, _now: datetime) -> None:
+        self._cancel_ready_to_unlock = None
+        self.ready_to_unlock_until = None
+        _LOGGER.debug("%s: ready-to-unlock window ended", self.name)
+        self.async_update_listeners()
+
+    @callback
+    def _async_cancel_ready_to_unlock_timer(self) -> None:
+        if self._cancel_ready_to_unlock is not None:
+            self._cancel_ready_to_unlock()
+            self._cancel_ready_to_unlock = None
 
     async def _async_update_data(self) -> VehicleData:
         """Return the pushed state; there is nothing to poll."""
@@ -126,7 +180,16 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
 
     @callback
     def _async_on_message(self, source: DataSource, message: Message) -> None:
-        self.async_set_updated_data({**self.data, source: state_of(message)})
+        state = state_of(message)
+        if (
+            source is DataSource.EXTERIOR
+            and self.ready_to_unlock_until is not None
+            and state.central_lock == UNLOCKED
+        ):
+            # The tailgate handle was pulled: the car is unlocked for real.
+            self._async_cancel_ready_to_unlock_timer()
+            self.ready_to_unlock_until = None
+        self.async_set_updated_data({**self.data, source: state})
 
     @callback
     def _async_on_unsupported(self, source: DataSource) -> None:

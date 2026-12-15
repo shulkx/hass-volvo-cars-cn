@@ -1,4 +1,4 @@
-"""Fuel amount and range; air purification status and end time."""
+"""Fuel amount and range; air purification status and end time; unlock deadline."""
 
 from __future__ import annotations
 
@@ -133,16 +133,40 @@ SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class VolvoReadyToUnlockSensorEntityDescription(
+    VolvoEntityDescription, SensorEntityDescription
+):
+    """Describes the unlock deadline sensor; its value is in the coordinator."""
+
+
+READY_TO_UNLOCK_DESCRIPTION = VolvoReadyToUnlockSensorEntityDescription(
+    key="ready_to_unlock_until",
+    translation_key="ready_to_unlock_until",
+    source=DataSource.EXTERIOR,
+    device_class=SensorDeviceClass.TIMESTAMP,
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: VolvoConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up sensors for each car."""
+    coordinators = entry.runtime_data.coordinators.values()
     async_add_entities(
-        VolvoSensor(coordinator, description)
-        for coordinator in entry.runtime_data.coordinators.values()
-        for description in SENSORS
+        [
+            *(
+                VolvoSensor(coordinator, description)
+                for coordinator in coordinators
+                for description in SENSORS
+            ),
+            *(
+                VolvoReadyToUnlockSensor(coordinator, READY_TO_UNLOCK_DESCRIPTION)
+                for coordinator in coordinators
+            ),
+        ]
     )
 
 
@@ -155,3 +179,18 @@ class VolvoSensor(VolvoEntity, SensorEntity):
     def native_value(self) -> StateType | datetime:
         """Current value, from the latest state of the sensor's source."""
         return self.entity_description.value_fn(self.state_message)
+
+
+class VolvoReadyToUnlockSensor(VolvoEntity, SensorEntity):
+    """Until when pulling the tailgate handle unlocks the car.
+
+    Set for the two minutes after a remote unlock that the car answered with
+    "ready to unlock"; unknown otherwise.
+    """
+
+    entity_description: VolvoReadyToUnlockSensorEntityDescription
+
+    @property
+    def native_value(self) -> datetime | None:
+        """The deadline of the current ready-to-unlock window."""
+        return self.coordinator.ready_to_unlock_until

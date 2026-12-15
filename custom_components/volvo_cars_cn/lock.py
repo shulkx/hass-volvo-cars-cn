@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.components.lock import LockEntity, LockEntityDescription
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VolvoConfigEntry
+from .api.commands import CommandResult
 from .api.proto import exterior_pb2
 from .api.services import DataSource
 from .entity import VolvoEntityDescription, VolvoTargetEntity
@@ -42,7 +44,14 @@ async def async_setup_entry(
 
 
 class VolvoLock(VolvoTargetEntity, LockEntity):
-    """The car's central lock."""
+    """The car's central lock.
+
+    Unlocking shows "unlocking" until the server confirms the command. Cars
+    that answer with "ready to unlock" then show "unlocked" for the two
+    minutes in which pulling the tailgate handle unlocks them, since anyone
+    can open the car then; if nobody does, they show "locked" again. Like
+    the official app, which shows "ready to unlock" for that time.
+    """
 
     entity_description: VolvoLockEntityDescription
 
@@ -58,7 +67,9 @@ class VolvoLock(VolvoTargetEntity, LockEntity):
 
     @property
     def is_locked(self) -> bool | None:
-        """Locked as last reported."""
+        """Locked as last reported; not while the car is ready to unlock."""
+        if self.coordinator.ready_to_unlock_until is not None:
+            return False
         return self.reported_state
 
     @property
@@ -82,3 +93,19 @@ class VolvoLock(VolvoTargetEntity, LockEntity):
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock the car."""
         await self.async_request_state(False, self.coordinator.commands.async_unlock)
+
+    @callback
+    def _async_command_succeeded(self, target: bool, result: CommandResult) -> bool:
+        if target:
+            # Locking ends a ready-to-unlock window.
+            self.coordinator.async_end_ready_to_unlock()
+            return False
+        until_ms = getattr(result.response, "ready_to_unlock_until", 0)
+        if not until_ms:
+            return False  # unlocked directly: wait for the push
+        self._clear_target()
+        self.coordinator.async_start_ready_to_unlock(
+            datetime.fromtimestamp(until_ms / 1000, UTC)
+        )
+        self.async_write_ha_state()
+        return True

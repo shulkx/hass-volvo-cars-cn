@@ -15,7 +15,11 @@ from custom_components.volvo_cars_cn.api.proto import (
     timestamp_pb2,
 )
 from custom_components.volvo_cars_cn.api.services import DataSource
-from custom_components.volvo_cars_cn.sensor import SENSORS, end_time_description
+from custom_components.volvo_cars_cn.sensor import (
+    READY_TO_UNLOCK_DESCRIPTION,
+    SENSORS,
+    end_time_description,
+)
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.sensor import ATTR_OPTIONS, SensorDeviceClass
 from homeassistant.const import (
@@ -246,10 +250,11 @@ def test_end_time_sensors_stay_apart() -> None:
 
 def test_sensor_keys_are_unique_and_named() -> None:
     """Every sensor has its own key and a name in the translations."""
-    keys = [description.key for description in SENSORS]
+    descriptions = (*SENSORS, READY_TO_UNLOCK_DESCRIPTION)
+    keys = [description.key for description in descriptions]
     assert len(keys) == len(set(keys))
     names = json.loads(STRINGS.read_text(encoding="utf-8"))["entity"]["sensor"]
-    for description in SENSORS:
+    for description in descriptions:
         assert "name" in names[description.translation_key], description.key
         if description.options:
             assert set(names[description.translation_key]["state"]) == set(

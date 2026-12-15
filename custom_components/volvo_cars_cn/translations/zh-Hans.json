@@ -110,6 +110,9 @@
       },
       "pre_cleaning_end_time": {
         "name": "空气净化结束时间"
+      },
+      "ready_to_unlock_until": {
+        "name": "准备解锁截止时间"
       }
     },
     "switch": {

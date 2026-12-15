@@ -41,6 +41,16 @@ async def async_get_config_entry_diagnostics(
                 "model_name": vehicle.model_name,
                 "model_year": vehicle.model_year,
                 "unsupported": sorted(coordinator.unsupported),
+                "last_command": (
+                    None
+                    if (command := coordinator.commands.last_command) is None
+                    else asdict(command)
+                ),
+                "ready_to_unlock_until": (
+                    None
+                    if coordinator.ready_to_unlock_until is None
+                    else coordinator.ready_to_unlock_until.isoformat()
+                ),
                 "streams": {
                     str(source): {**asdict(stream.stats), "state": str(stream.stats.state)}
                     for source, stream in coordinator.streams.items()

@@ -9,6 +9,7 @@ import grpc
 import pytest
 
 from custom_components.volvo_cars_cn.api.commands import (
+    CommandRecord,
     CommandResult,
     VehicleCommands,
     async_invoke,
@@ -124,9 +125,46 @@ async def test_unlock_returns_ready_to_unlock_until() -> None:
         ]
     )
 
-    result = await VehicleCommands(client, TEST_VIN).async_unlock()
+    commands = VehicleCommands(client, TEST_VIN)
+    result = await commands.async_unlock()
 
     assert result.response.ready_to_unlock_until == 1_700_000_060_000
+    record = commands.last_command
+    assert isinstance(record, CommandRecord)
+    assert (record.name, record.outcome, record.statuses, record.ready_to_unlock_until) == (
+        "Unlock",
+        "SUCCESS",
+        ("SENT", "SUCCESS"),
+        1_700_000_060_000,
+    )
+
+
+async def test_last_command_records_failures() -> None:
+    client = FakeClient(
+        [
+            FakeCall([status(S.SENT), status(S.CAR_OFFLINE, "offline")]),
+            FakeCall([rpc_error(grpc.StatusCode.UNIMPLEMENTED)]),
+        ]
+    )
+    commands = VehicleCommands(client, TEST_VIN)
+    assert commands.last_command is None
+
+    with pytest.raises(CommandError):
+        await commands.async_update_status()
+    record = commands.last_command
+    assert (record.outcome, record.statuses, record.message) == (
+        "car_offline",
+        ("CAR_OFFLINE",),
+        "offline",
+    )
+    assert record.ready_to_unlock_until is None
+
+    with pytest.raises(NotSupportedError):
+        await commands.async_update_status()
+    assert (commands.last_command.outcome, commands.last_command.statuses) == (
+        "NotSupportedError",
+        (),
+    )
 
 
 async def test_stream_ends_without_final_status() -> None:
