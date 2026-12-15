@@ -9,7 +9,7 @@ docs/design.md. Snapshots and pushes both replace the source's state here.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 import logging
 from typing import TYPE_CHECKING
@@ -91,6 +91,7 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
         # Set while the car waits for the tailgate handle after a remote
         # unlock ("ready to unlock"); see async_start_ready_to_unlock.
         self.ready_to_unlock_until: datetime | None = None
+        self._ready_to_unlock_since: datetime | None = None
         self._cancel_ready_to_unlock: CALLBACK_TYPE | None = None
 
     @callback
@@ -114,52 +115,61 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
 
     async def async_shutdown(self) -> None:
         """Stop the streams when Home Assistant or the entry shuts down."""
-        self._async_cancel_ready_to_unlock_timer()
+        self._async_clear_ready_to_unlock()
         await self.async_stop()
         await super().async_shutdown()
 
     @callback
-    def async_start_ready_to_unlock(self, until: datetime) -> None:
+    def async_start_ready_to_unlock(self, until: datetime, since: datetime) -> None:
         """The car waits for the tailgate handle to be pulled until ``until``.
 
         Some cars answer a remote unlock with "ready to unlock" instead of
         unlocking: whoever pulls the tailgate handle before the deadline (two
-        minutes) unlocks the car; otherwise it stays locked. The window ends
-        at the deadline, or earlier when the car reports itself unlocked.
+        minutes) unlocks the car; otherwise it stays locked. ``since`` is when
+        the server confirmed the unlock.
+
+        The window ends at the deadline, or when the car reports its state
+        after ``since``: it reports nothing while it waits, then "unlocked"
+        when the handle is pulled, or "locked" a few seconds after its own
+        deadline. That also ends a window whose deadline is only known as an
+        upper bound, e.g. one another app had opened before.
         """
-        self._async_cancel_ready_to_unlock_timer()
+        self._async_clear_ready_to_unlock()
         now = dt_util.utcnow()
         until = min(until, now + READY_TO_UNLOCK_MAX)
-        if until <= now:
-            self.ready_to_unlock_until = None
-        else:
+        if until > now:
             self.ready_to_unlock_until = until
+            self._ready_to_unlock_since = since
             self._cancel_ready_to_unlock = async_track_point_in_utc_time(
                 self.hass, self._async_ready_to_unlock_expired, until
             )
         self.async_update_listeners()
 
     @callback
-    def async_end_ready_to_unlock(self) -> None:
-        """End a ready-to-unlock window, e.g. when the car is locked."""
-        if self.ready_to_unlock_until is None:
-            return
-        self._async_cancel_ready_to_unlock_timer()
-        self.ready_to_unlock_until = None
-        self.async_update_listeners()
-
-    @callback
     def _async_ready_to_unlock_expired(self, _now: datetime) -> None:
         self._cancel_ready_to_unlock = None
-        self.ready_to_unlock_until = None
+        self._async_clear_ready_to_unlock()
         _LOGGER.debug("%s: ready-to-unlock window ended", self.name)
         self.async_update_listeners()
 
     @callback
-    def _async_cancel_ready_to_unlock_timer(self) -> None:
+    def _async_clear_ready_to_unlock(self) -> None:
         if self._cancel_ready_to_unlock is not None:
             self._cancel_ready_to_unlock()
             self._cancel_ready_to_unlock = None
+        self.ready_to_unlock_until = None
+        self._ready_to_unlock_since = None
+
+    def _ends_ready_to_unlock(self, exterior: Message) -> bool:
+        """Whether this exterior state shows the ready-to-unlock window is over."""
+        if exterior.central_lock == UNLOCKED:
+            return True  # the tailgate handle was pulled
+        # A snapshot of a reopened stream carries the time of an older report.
+        return (
+            self._ready_to_unlock_since is not None
+            and exterior.HasField("timestamp")
+            and _car_time(exterior.timestamp) >= self._ready_to_unlock_since
+        )
 
     async def _async_update_data(self) -> VehicleData:
         """Return the pushed state; there is nothing to poll."""
@@ -184,11 +194,9 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
         if (
             source is DataSource.EXTERIOR
             and self.ready_to_unlock_until is not None
-            and state.central_lock == UNLOCKED
+            and self._ends_ready_to_unlock(state)
         ):
-            # The tailgate handle was pulled: the car is unlocked for real.
-            self._async_cancel_ready_to_unlock_timer()
-            self.ready_to_unlock_until = None
+            self._async_clear_ready_to_unlock()
         self.async_set_updated_data({**self.data, source: state})
 
     @callback
@@ -203,3 +211,8 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
         self.auth_failed.add(source)
         self.async_update_listeners()
         self.config_entry.async_start_reauth(self.hass)
+
+
+def _car_time(timestamp: Message) -> datetime:
+    """A time the car reported."""
+    return datetime.fromtimestamp(timestamp.seconds + timestamp.nanos / 1e9, UTC)

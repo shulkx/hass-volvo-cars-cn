@@ -73,7 +73,8 @@ async def test_diagnostics_last_command(
         "WAITING_FOR_PULL_TRUNK_HANDLE", 1_700_000_120_000,
     )
     coordinator = mock_config_entry.runtime_data.coordinators[TEST_VIN]
-    coordinator.async_start_ready_to_unlock(dt_util.utcnow() + timedelta(minutes=2))
+    now = dt_util.utcnow()
+    coordinator.async_start_ready_to_unlock(now + timedelta(minutes=2), since=now)
 
     result = await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
 

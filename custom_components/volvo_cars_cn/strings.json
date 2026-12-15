@@ -176,6 +176,9 @@
     "lock_door_open": {
       "message": "Cannot lock: a door is open."
     },
+    "lock_ready_to_unlock": {
+      "message": "The car is waiting for its tailgate handle to be pulled and cannot be locked meanwhile. If nobody pulls it, the car stays locked when the time is up."
+    },
     "no_vehicles": {
       "message": "No cars are bound to this account. Home Assistant will try again."
     },

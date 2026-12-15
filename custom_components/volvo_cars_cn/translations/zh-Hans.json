@@ -176,6 +176,9 @@
     "lock_door_open": {
       "message": "无法上锁：有车门开着。"
     },
+    "lock_ready_to_unlock": {
+      "message": "车辆正在等待拉动后备箱把手，这期间不能上锁。没人拉的话，到时间车会保持上锁。"
+    },
     "no_vehicles": {
       "message": "这个账号下没有绑定车辆。Home Assistant 会稍后重试。"
     },

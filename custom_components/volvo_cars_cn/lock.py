@@ -8,17 +8,24 @@ from typing import Any
 
 from homeassistant.components.lock import LockEntity, LockEntityDescription
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import VolvoConfigEntry
 from .api.commands import CommandResult
 from .api.proto import exterior_pb2
 from .api.services import DataSource
+from .const import DOMAIN
 from .entity import VolvoEntityDescription, VolvoTargetEntity
 
 PARALLEL_UPDATES = 1
 
 LockStatus = exterior_pb2.Exterior.LockStatus
+
+# Unlock answer while a ready-to-unlock window is open already. Its deadline
+# is just this answer plus two minutes; the car keeps the window it has.
+SERVICE_ALREADY_ONGOING = "SERVICE_ALREADY_ONGOING"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -51,6 +58,10 @@ class VolvoLock(VolvoTargetEntity, LockEntity):
     minutes in which pulling the tailgate handle unlocks them, since anyone
     can open the car then; if nobody does, they show "locked" again. Like
     the official app, which shows "ready to unlock" for that time.
+
+    Such a car takes a lock command in the window but never carries it out,
+    so locking is refused until the window ends. Unlocking again does not
+    extend the window.
     """
 
     entity_description: VolvoLockEntityDescription
@@ -84,6 +95,10 @@ class VolvoLock(VolvoTargetEntity, LockEntity):
 
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock the car."""
+        if self.coordinator.ready_to_unlock_until is not None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="lock_ready_to_unlock"
+            )
         await self.async_request_state(
             True,
             self.coordinator.commands.async_lock,
@@ -97,15 +112,26 @@ class VolvoLock(VolvoTargetEntity, LockEntity):
     @callback
     def _async_command_succeeded(self, target: bool, result: CommandResult) -> bool:
         if target:
-            # Locking ends a ready-to-unlock window.
-            self.coordinator.async_end_ready_to_unlock()
             return False
-        until_ms = getattr(result.response, "ready_to_unlock_until", 0)
+        response = result.response
+        until_ms = getattr(response, "ready_to_unlock_until", 0)
         if not until_ms:
             return False  # unlocked directly: wait for the push
         self._clear_target()
+        if (
+            result.message == SERVICE_ALREADY_ONGOING
+            and self.coordinator.ready_to_unlock_until is not None
+        ):
+            self.async_write_ha_state()  # keep the window the car keeps
+            return True
+        confirmed_ms = response.response.timestamp
         self.coordinator.async_start_ready_to_unlock(
-            datetime.fromtimestamp(until_ms / 1000, UTC)
+            datetime.fromtimestamp(until_ms / 1000, UTC),
+            since=(
+                datetime.fromtimestamp(confirmed_ms / 1000, UTC)
+                if confirmed_ms
+                else dt_util.utcnow()
+            ),
         )
         self.async_write_ha_state()
         return True
