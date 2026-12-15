@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.volvo_cars_cn.api.proto import exterior_pb2, fuel_pb2
+from custom_components.volvo_cars_cn.api.proto import (
+    engine_remote_start_pb2,
+    exterior_pb2,
+    fuel_pb2,
+    pre_cleaning_pb2,
+    timestamp_pb2,
+)
 from custom_components.volvo_cars_cn.api.services import DataSource
+from custom_components.volvo_cars_cn.sensor import SENSORS, end_time_description
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.sensor import ATTR_OPTIONS, SensorDeviceClass
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     ATTR_UNIT_OF_MEASUREMENT,
@@ -23,6 +33,51 @@ from homeassistant.core import HomeAssistant
 from .conftest import TEST_VIN, ALL_CLOSED, StreamHub, fuel, locked, setup_integration
 
 OpenStatus = exterior_pb2.Exterior.OpenStatus
+PreCleaning = pre_cleaning_pb2.PreCleaning
+RunningStatus = PreCleaning.RunningStatus
+ErrorType = PreCleaning.ErrorType
+EngineRemoteStart = engine_remote_start_pb2.EngineRemoteStart
+
+STATUS = "sensor.volvo_xc60_air_purification_status"
+END_TIME = "sensor.volvo_xc60_air_purification_end_time"
+STRINGS = Path(__file__).parents[2] / "custom_components/volvo_cars_cn/strings.json"
+
+# 2026-01-01 08:00:00 UTC, made-up times
+STARTED = 1767254400
+ENDING = STARTED + 300
+
+
+def at(seconds: int) -> timestamp_pb2.Timestamp:
+    """A car time."""
+    return timestamp_pb2.Timestamp(seconds=seconds, nanos=461160417)
+
+
+def purification(**fields: object) -> pre_cleaning_pb2.GetPreCleaningResponse:
+    """A pre-cleaning state response with the given fields."""
+    return pre_cleaning_pb2.GetPreCleaningResponse(
+        vin=TEST_VIN, pre_cleaning=PreCleaning(**fields)
+    )
+
+
+RUNNING = purification(
+    timestamp=at(STARTED),
+    started_at=at(STARTED),
+    ending_at=at(ENDING),
+    running_status=RunningStatus.RUNNING_STATUS_ON,
+    start_reason=PreCleaning.StartReason.START_REASON_REMOTE,
+    runtime_left_minutes=5,
+)
+INTERRUPTED = purification(
+    timestamp=at(STARTED + 13),
+    started_at=at(STARTED),
+    running_status=RunningStatus.RUNNING_STATUS_OFF,
+    error=ErrorType.ERROR_TYPE_INTERRUPTED,
+)
+STOPPED = purification(
+    timestamp=at(STARTED + 120),
+    started_at=at(STARTED),
+    running_status=RunningStatus.RUNNING_STATUS_OFF,
+)
 
 
 async def test_openings(
@@ -86,3 +141,117 @@ async def test_fuel_without_data(
 
     assert hass.states.get("sensor.volvo_xc60_fuel_amount").state == STATE_UNKNOWN
     assert hass.states.get("sensor.volvo_xc60_distance_to_empty").state == STATE_UNKNOWN
+
+
+async def test_pre_cleaning_status(
+    hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
+) -> None:
+    """The status follows the car; an interruption stays until the next state."""
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(STATUS).state == STATE_UNAVAILABLE
+
+    # Never ran: the car sends an empty state
+    mock_api.push(DataSource.PRE_CLEANING, purification())
+    await hass.async_block_till_done()
+    state = hass.states.get(STATUS)
+    assert state.state == "off"
+    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[ATTR_OPTIONS] == [
+        "running",
+        "starting",
+        "off",
+        "interrupted",
+        "error",
+    ]
+
+    for message, expected in (
+        (purification(running_status=RunningStatus.RUNNING_STATUS_PENDING), "starting"),
+        (RUNNING, "running"),
+        (INTERRUPTED, "interrupted"),
+        # The stream reopens and sends the same state again
+        (INTERRUPTED, "interrupted"),
+        (RUNNING, "running"),
+        # Stopped by command: no error
+        (STOPPED, "off"),
+        (
+            purification(
+                running_status=RunningStatus.RUNNING_STATUS_OFF,
+                error=ErrorType.ERROR_TYPE_GENERIC_ERROR,
+            ),
+            "error",
+        ),
+    ):
+        mock_api.push(DataSource.PRE_CLEANING, message)
+        await hass.async_block_till_done()
+        assert hass.states.get(STATUS).state == expected, message
+
+
+async def test_pre_cleaning_end_time(
+    hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
+) -> None:
+    """The end time shows while running, never the end of an earlier run."""
+    await setup_integration(hass, mock_config_entry)
+    mock_api.push(DataSource.PRE_CLEANING, RUNNING)
+    await hass.async_block_till_done()
+    state = hass.states.get(END_TIME)
+    assert state.state == "2026-01-01T08:05:00+00:00"
+    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TIMESTAMP
+
+    for message in (
+        INTERRUPTED,
+        STOPPED,
+        purification(),
+        # Off, but the car left the end time in the state
+        purification(ending_at=at(ENDING), running_status=RunningStatus.RUNNING_STATUS_OFF),
+        # Running without an end time
+        purification(running_status=RunningStatus.RUNNING_STATUS_ON),
+    ):
+        mock_api.push(DataSource.PRE_CLEANING, message)
+        await hass.async_block_till_done()
+        assert hass.states.get(END_TIME).state == STATE_UNKNOWN, message
+
+
+def test_end_time_sensors_stay_apart() -> None:
+    """End time sensors of different functions read only their own state."""
+    purifier = end_time_description(
+        "pre_cleaning",
+        DataSource.PRE_CLEANING,
+        lambda s: s.running_status == RunningStatus.RUNNING_STATUS_ON,
+    )
+    engine = end_time_description(
+        "engine_remote_start",
+        DataSource.ENGINE_REMOTE_START,
+        lambda s: s.running_status == EngineRemoteStart.RunningStatus.RUNNING_STATUS_RUNNING,
+    )
+    assert (purifier.key, purifier.translation_key) == (
+        "pre_cleaning_end_time",
+        "pre_cleaning_end_time",
+    )
+    assert (engine.key, engine.translation_key) == (
+        "engine_remote_start_end_time",
+        "engine_remote_start_end_time",
+    )
+    assert (purifier.source, engine.source) == (
+        DataSource.PRE_CLEANING,
+        DataSource.ENGINE_REMOTE_START,
+    )
+
+    engine_running = EngineRemoteStart(
+        running_status=EngineRemoteStart.RunningStatus.RUNNING_STATUS_RUNNING,
+        ending_at=at(ENDING + 600),
+    )
+    assert engine.value_fn(engine_running).isoformat() == "2026-01-01T08:15:00+00:00"
+    assert purifier.value_fn(RUNNING.pre_cleaning).isoformat() == "2026-01-01T08:05:00+00:00"
+
+
+def test_sensor_keys_are_unique_and_named() -> None:
+    """Every sensor has its own key and a name in the translations."""
+    keys = [description.key for description in SENSORS]
+    assert len(keys) == len(set(keys))
+    names = json.loads(STRINGS.read_text(encoding="utf-8"))["entity"]["sensor"]
+    for description in SENSORS:
+        assert "name" in names[description.translation_key], description.key
+        if description.options:
+            assert set(names[description.translation_key]["state"]) == set(
+                description.options
+            )

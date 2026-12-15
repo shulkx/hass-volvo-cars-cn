@@ -97,6 +97,19 @@
       },
       "distance_to_empty": {
         "name": "续航里程"
+      },
+      "pre_cleaning_status": {
+        "name": "空气净化状态",
+        "state": {
+          "running": "运行中",
+          "starting": "启动中",
+          "off": "未运行",
+          "interrupted": "运行中断",
+          "error": "出错"
+        }
+      },
+      "pre_cleaning_end_time": {
+        "name": "空气净化结束时间"
       }
     },
     "switch": {

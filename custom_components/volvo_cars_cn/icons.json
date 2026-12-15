@@ -5,7 +5,16 @@
     },
     "sensor": {
       "fuel_amount": { "default": "mdi:gas-station" },
-      "distance_to_empty": { "default": "mdi:map-marker-distance" }
+      "distance_to_empty": { "default": "mdi:map-marker-distance" },
+      "pre_cleaning_status": {
+        "default": "mdi:air-purifier",
+        "state": {
+          "off": "mdi:air-purifier-off",
+          "interrupted": "mdi:alert-circle-outline",
+          "error": "mdi:alert-circle-outline"
+        }
+      },
+      "pre_cleaning_end_time": { "default": "mdi:timer-outline" }
     },
     "switch": {
       "pre_cleaning": {

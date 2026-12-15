@@ -97,6 +97,19 @@
       },
       "distance_to_empty": {
         "name": "Distance to empty"
+      },
+      "pre_cleaning_status": {
+        "name": "Air purification status",
+        "state": {
+          "running": "Running",
+          "starting": "Starting",
+          "off": "Off",
+          "interrupted": "Interrupted",
+          "error": "Error"
+        }
+      },
+      "pre_cleaning_end_time": {
+        "name": "Air purification end time"
       }
     },
     "switch": {

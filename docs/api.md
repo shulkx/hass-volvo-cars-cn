@@ -94,7 +94,7 @@
 | `services.vehiclestates.odometer.OdometerService/GetOdometer` | 总里程（米）2；小计里程 A/B 3/4；平均速度 5 | 字段 6–8 不发（定义里是自动清零的平均速度、充电后里程、充电后平均速度） |
 | `services.vehiclestates.availability.AvailabilityService/GetAvailability` | 在线状态 3；不可用原因 4；使用模式 5 | 没有字段 2。使用模式枚举：ABANDONED / INACTIVE / CONVENIENCE / ACTIVE / DRIVING / ENGINE_ON / ENGINE_OFF，实测熄火时为 7（ENGINE_OFF） |
 | `services.vehiclestates.engineremotestart.EngineRemoteStartService/GetEngineRemoteStart` | 发动机运行状态 2（1 关 / 2 启动中 / 3 运行 / 4 停止中）；错误 3；开始 / 结束时间 4/5 | 错误取值 0–16，例如 2 车没锁、3 钥匙在车内、4 车门开着、5 引擎盖开着 |
-| `services.vehiclestates.precleaning.PreCleaningService/GetPreCleaning` | 运行状态 6（1 运行 / 2 关闭 / 3 等待）；启动原因 7（1 远程 / 2 车内手动）；开始 4；预计结束 5；剩余分钟 11；错误 13（1 一般错误 / 2 被中断）。定义里还有：上个周期完成 2、测量时间 3、上个周期有效 8 | 不发 AQI（9）和 PM2.5（10）。没有字段 12。从没运行过时数据为空；运行过一次以后，一直返回最后一个周期 |
+| `services.vehiclestates.precleaning.PreCleaningService/GetPreCleaning` | 运行状态 6（1 运行 / 2 关闭 / 3 等待）；启动原因 7（1 远程 / 2 车内手动）；开始 4；预计结束 5；剩余分钟 11；错误 13（1 一般错误 / 2 被中断）。定义里还有：上个周期完成 2、测量时间 3、上个周期有效 8 | 不发 AQI（9）和 PM2.5（10），实测也没发过 2、3、8。没有字段 12。从没运行过时数据为空；运行过一次以后，一直返回最后一个周期。用指令停止后错误为空（实测一次）；车端提前结束时错误为 2，并一直留在最后一个周期里。官方 App 只在状态时间后 30 秒内显示「运行中断」，之后显示「未运行」 |
 | `services.vehiclestates.health.HealthService/GetHealth` | 距保养小时 2、天数 3、公里 4；保养提醒 5；制动液 6、冷却液 7、机油 8；四轮胎压警告 9–12；玻璃水 13；灯光警告 14–28 和 30–37（没有 29）；12 V 电池警告 38；四轮胎压 kPa 39–42 | 服务端有这个流，但官方 App 的定义里没有，App 只用下面的一元调用。实测不发胎压 kPa、灯光警告、12 V 电池警告 |
 | `services.vehiclestates.health.HealthService/GetLatestHealth` | 同上 | 一元调用。官方 App 用的是这个 |
 | `services.vehiclestates.battery.BatteryService/GetBattery` | — | 汽油车为空 |
