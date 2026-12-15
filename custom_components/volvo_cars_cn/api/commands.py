@@ -231,7 +231,11 @@ class VehicleCommands:
         return result
 
     async def async_lock(self, *, reduced_guard: bool = False, **kwargs) -> CommandResult:
-        """Lock. A door left open ends in INVOCATION_SPECIFIC_ERROR."""
+        """Lock.
+
+        A door left open ends in INVOCATION_SPECIFIC_ERROR, or on some cars in
+        UNKNOWN_CAR_ERROR without SENT.
+        """
         lock_type = invocation_pb2.LOCK_REDUCED_GUARD if reduced_guard else invocation_pb2.LOCK
         request = invocation_pb2.LockRequest(request=self._base(), lock_type=lock_type)
         return await self._invoke(Invocation.LOCK, request, **kwargs)

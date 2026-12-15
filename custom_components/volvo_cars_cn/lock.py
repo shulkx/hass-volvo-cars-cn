@@ -27,6 +27,12 @@ LockStatus = exterior_pb2.Exterior.LockStatus
 # is just this answer plus two minutes; the car keeps the window it has.
 SERVICE_ALREADY_ONGOING = "SERVICE_ALREADY_ONGOING"
 
+# Messages for failed locks, in place of the generic ones.
+LOCK_ERROR_KEYS = {
+    "invocation_specific_error": "lock_door_open",
+    "unknown_car_error": "lock_failed",
+}
+
 
 @dataclass(frozen=True, kw_only=True)
 class VolvoLockEntityDescription(VolvoEntityDescription, LockEntityDescription):
@@ -62,6 +68,12 @@ class VolvoLock(VolvoTargetEntity, LockEntity):
     Such a car takes a lock command in the window but never carries it out,
     so locking is refused until the window ends. Unlocking again does not
     extend the window.
+
+    A door left open makes locking fail with a command-specific error, which
+    the official app explains as an open door. Some cars answer with an
+    unknown car error instead (seen with the driver's door open), after
+    locking the other doors and arming the alarm; the message for that case
+    says to close the doors and try again.
     """
 
     entity_description: VolvoLockEntityDescription
@@ -102,7 +114,7 @@ class VolvoLock(VolvoTargetEntity, LockEntity):
         await self.async_request_state(
             True,
             self.coordinator.commands.async_lock,
-            translation_keys={"invocation_specific_error": "lock_door_open"},
+            translation_keys=LOCK_ERROR_KEYS,
         )
 
     async def async_unlock(self, **kwargs: Any) -> None:

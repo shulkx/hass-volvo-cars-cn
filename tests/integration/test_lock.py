@@ -136,18 +136,33 @@ async def test_unlock_not_confirmed(
     assert "did not report the new state" in caplog.text
 
 
-async def test_lock_with_door_open(
-    hass: HomeAssistant, loaded: StreamHub, mock_commands: MagicMock
+@pytest.mark.parametrize(
+    ("status", "reason", "key"),
+    [
+        # The official app explains this one as an open door.
+        (11, "invocation_specific_error", "lock_door_open"),
+        # Seen with the driver's door open; the message says what to check.
+        (8, "unknown_car_error", "lock_failed"),
+        (2, "car_offline", "car_offline"),
+    ],
+)
+async def test_lock_errors(
+    hass: HomeAssistant,
+    loaded: StreamHub,
+    mock_commands: MagicMock,
+    status: int,
+    reason: str,
+    key: str,
 ) -> None:
-    """The command-specific error of Lock means a door is open."""
+    """Failed locks get messages of their own where the car's reason is vague."""
     mock_commands.async_lock.side_effect = CommandError(
-        "door open", status=11, translation_key="invocation_specific_error"
+        "failed", status=status, translation_key=reason
     )
     with pytest.raises(HomeAssistantError) as exc_info:
         await _call(hass, SERVICE_LOCK)
 
     assert exc_info.value.translation_domain == DOMAIN
-    assert exc_info.value.translation_key == "lock_door_open"
+    assert exc_info.value.translation_key == key
     assert hass.states.get(ENTITY_ID).state == LockState.UNLOCKED
 
 
@@ -155,6 +170,10 @@ async def test_lock_with_door_open(
     ("error", "key"),
     [
         (CommandError("offline", status=2, translation_key="car_offline"), "car_offline"),
+        (
+            CommandError("car error", status=8, translation_key="unknown_car_error"),
+            "unknown_car_error",
+        ),
         (NotSupportedError("no"), "not_supported"),
         (ServiceError("broken"), "command_failed"),
         (ClientClosedError("closed"), "client_closed"),
