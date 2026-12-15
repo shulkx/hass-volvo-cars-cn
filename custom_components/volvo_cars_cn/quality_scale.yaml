@@ -21,12 +21,8 @@ rules:
     status: exempt
     comment: The integration registers no actions.
   docs-high-level-description: done
-  docs-installation-instructions:
-    status: todo
-    comment: The README has no installation steps yet.
-  docs-removal-instructions:
-    status: todo
-    comment: The README has no removal steps yet.
+  docs-installation-instructions: done
+  docs-removal-instructions: done
   entity-event-setup:
     status: exempt
     comment: Entities only listen to the coordinator.
@@ -43,9 +39,7 @@ rules:
   docs-configuration-parameters:
     status: exempt
     comment: There is no options flow.
-  docs-installation-parameters:
-    status: todo
-    comment: The README does not describe the login fields yet.
+  docs-installation-parameters: done
   entity-unavailable:
     status: todo
     comment: >-
@@ -78,14 +72,12 @@ rules:
     comment: No automation examples yet.
   docs-known-limitations: done
   docs-supported-devices:
-    status: todo
-    comment: Only tested on one car with the Sensus head unit; not documented yet.
-  docs-supported-functions:
-    status: todo
-    comment: The README does not list the entities yet.
-  docs-troubleshooting:
-    status: todo
-    comment: No troubleshooting section yet.
+    status: done
+    comment: >-
+      The README says which cars are meant to work and that only one car
+      has been verified so far.
+  docs-supported-functions: done
+  docs-troubleshooting: done
   docs-use-cases:
     status: todo
     comment: No use cases section yet.
