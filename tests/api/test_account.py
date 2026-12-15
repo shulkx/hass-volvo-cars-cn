@@ -94,12 +94,12 @@ class FakeIam:
 
     async def async_refresh(self, tokens: TokenSet) -> TokenSet:
         self.refreshes += 1
-        return TokenSet("acc2", tokens.refresh_token)
+        return TokenSet("acc2", tokens.refresh_token, "glob2")
 
 
 async def test_get_vehicles() -> None:
     iam = FakeIam([{"vinCode": TEST_VIN}])
-    manager = TokenManager(iam, TokenSet("acc", "ref"))  # type: ignore[arg-type]
+    manager = TokenManager(iam, TokenSet("acc", "ref", "glob"))  # type: ignore[arg-type]
     account = AccountClient(iam, manager, MagicMock())  # type: ignore[arg-type]
 
     assert [v.vin for v in await account.async_get_vehicles()] == [TEST_VIN]
@@ -108,12 +108,23 @@ async def test_get_vehicles() -> None:
 
 async def test_get_vehicles_refreshes_an_expired_token() -> None:
     iam = FakeIam(TokenExpiredError("expired"), [{"vinCode": TEST_VIN}])
-    manager = TokenManager(iam, TokenSet("acc", "ref"))  # type: ignore[arg-type]
+    manager = TokenManager(iam, TokenSet("acc", "ref", "glob"))  # type: ignore[arg-type]
     account = AccountClient(iam, manager, MagicMock())  # type: ignore[arg-type]
 
     assert [v.vin for v in await account.async_get_vehicles()] == [TEST_VIN]
     assert iam.tokens_used == ["acc", "acc2"]
     assert iam.refreshes == 1
+
+
+async def test_get_vehicles_first_gets_a_missing_grpc_token() -> None:
+    """After a login there is no gRPC token yet; like the app, refresh first."""
+    iam = FakeIam([{"vinCode": TEST_VIN}])
+    manager = TokenManager(iam, TokenSet("acc", "ref"))  # type: ignore[arg-type]
+    account = AccountClient(iam, manager, MagicMock())  # type: ignore[arg-type]
+
+    assert [v.vin for v in await account.async_get_vehicles()] == [TEST_VIN]
+    assert iam.refreshes == 1
+    assert manager.tokens.global_access_token == "glob2"
 
 
 def _grpc(answer: Any) -> MagicMock:

@@ -15,8 +15,9 @@ from custom_components.volvo_cars_cn.api.errors import (
     NotSupportedError,
     ServiceError,
 )
-from custom_components.volvo_cars_cn.api.proto import health_pb2
+from custom_components.volvo_cars_cn.api.proto import health_pb2, preferences_pb2
 from custom_components.volvo_cars_cn.api.services import (
+    GET_PREFERENCES,
     STATUS_METHODS,
     DataSource,
     Host,
@@ -146,6 +147,38 @@ async def test_stream_metadata_and_channel_reuse() -> None:
     assert h.channels[Host.LOCATION].callables[0].path == (
         "/dtlinternet.DtlInternetService/StreamLastKnownLocations"
     )
+
+
+async def test_vin_metadata_follows_the_app() -> None:
+    """The app sends no ``vin`` metadata to the pre-cleaning state service or
+    to car preferences; every other service we use gets it."""
+    h = Harness(preferences_pb2.GetPreferencesResponse())
+
+    await h.client.async_open_stream(
+        STATUS_METHODS[DataSource.PRE_CLEANING],
+        status_request(DataSource.PRE_CLEANING, TEST_VIN),
+        TEST_VIN,
+    )
+    await h.client.async_open_stream(
+        Invocation.PRE_CLEANING, status_request(DataSource.PRE_CLEANING, TEST_VIN), TEST_VIN
+    )
+    await h.client.async_call(
+        GET_PREFERENCES, preferences_pb2.GetPreferencesRequest(vin=TEST_VIN), TEST_VIN
+    )
+
+    state, command, preferences = h.channels[Host.STATUS].callables
+    assert state.calls[0]["metadata"] == (("authorization", "Bearer tok-1"),)
+    assert command.calls[0]["metadata"] == (
+        ("authorization", "Bearer tok-1"),
+        ("vin", TEST_VIN),
+    )
+    assert preferences.calls[0]["metadata"] == (("authorization", "Bearer tok-1"),)
+    without_vin = {
+        method.name
+        for method in (*STATUS_METHODS.values(), GET_PREFERENCES)
+        if not method.vin_metadata
+    }
+    assert without_vin == {"GetPreCleaning", "GetPreferences"}
 
 
 async def test_stream_and_unary_kinds_are_checked() -> None:

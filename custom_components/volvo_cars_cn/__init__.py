@@ -16,6 +16,7 @@ from .api.auth import IamClient, TokenManager, TokenSet
 from .api.client import GrpcClient, mask_vin
 from .api.errors import AuthenticationError, ServiceError, VolvoError
 from .const import CONF_TOKENS, CONF_VEHICLE_NAMES, DOMAIN, PLATFORMS
+from .helpers import async_get_device_id
 from .coordinator import VolvoVehicleCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ type VolvoConfigEntry = ConfigEntry[VolvoRuntimeData]
 
 async def async_setup_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> bool:
     """Set up the cars of one account."""
-    iam = IamClient(async_get_clientsession(hass))
+    iam = IamClient(async_get_clientsession(hass), device_id=await async_get_device_id(hass))
 
     @callback
     def _async_save_tokens(tokens: TokenSet) -> None:
@@ -50,6 +51,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> boo
     account = AccountClient(iam, tokens, client)
 
     try:
+        # Like the official app on a cold start: refresh the tokens first,
+        # whatever their age.
+        await tokens.async_force_refresh()
         vehicles = await account.async_get_vehicles()
         names = {
             vehicle.vin: await _async_device_name(hass, entry, account, vehicle)

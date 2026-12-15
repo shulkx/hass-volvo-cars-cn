@@ -25,10 +25,18 @@ from homeassistant.helpers.selector import (
 )
 
 from .api.account import AccountClient, Vehicle
-from .api.auth import IamClient, LoginResult, TokenManager, TokenSet, normalize_phone
+from .api.auth import (
+    IamClient,
+    LoginResult,
+    TokenManager,
+    TokenSet,
+    describe_token,
+    normalize_phone,
+)
 from .api.client import GrpcClient
 from .api.errors import AuthenticationError, ServiceError, VolvoError
 from .const import CONF_PHONE, CONF_TOKENS, CONF_VEHICLE_NAMES, DOMAIN
+from .helpers import async_get_device_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,6 +74,8 @@ class VolvoCarsCnConfigFlow(ConfigFlow, domain=DOMAIN):
         self._default_names: dict[str, str] = {}
         self._to_name: list[Vehicle] = []
         self._chosen_names: dict[str, str] = {}
+        # Shown in the login error: what the account API answered.
+        self._server_message = "-"
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -99,6 +109,7 @@ class VolvoCarsCnConfigFlow(ConfigFlow, domain=DOMAIN):
                 USER_SCHEMA, {CONF_PHONE: (user_input or {}).get(CONF_PHONE)}
             ),
             errors=errors,
+            description_placeholders={"server_message": self._server_message},
         )
 
     async def async_step_name_vehicle(
@@ -154,18 +165,28 @@ class VolvoCarsCnConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reauth_confirm",
             data_schema=REAUTH_SCHEMA,
             errors=errors,
-            description_placeholders={"phone": mask_phone(phone)},
+            description_placeholders={
+                "phone": mask_phone(phone),
+                "server_message": self._server_message,
+            },
         )
 
     async def _async_login(
         self, phone: str, password: str, errors: dict[str, str]
     ) -> LoginResult | None:
-        iam = IamClient(async_get_clientsession(self.hass))
+        iam = IamClient(
+            async_get_clientsession(self.hass), device_id=await async_get_device_id(self.hass)
+        )
         try:
             return await iam.async_login(phone, password)
-        except AuthenticationError:
+        except AuthenticationError as err:
+            # The API refuses a wrong password and other problems alike, so
+            # show and log what it said.
+            _LOGGER.warning("Login refused: code %s: %s (%s)", err.code, err.server_message, err)
+            self._server_message = _describe(err)
             errors["base"] = "invalid_auth"
-        except VolvoError:
+        except VolvoError as err:
+            _LOGGER.warning("Cannot log in: %s", err)
             errors["base"] = "cannot_connect"
         except Exception:
             _LOGGER.exception("Unexpected error while logging in")
@@ -176,7 +197,9 @@ class VolvoCarsCnConfigFlow(ConfigFlow, domain=DOMAIN):
         self, tokens: TokenSet, errors: dict[str, str]
     ) -> ConfigFlowResult | None:
         """Read the cars and their names; ask for names when they clash."""
-        iam = IamClient(async_get_clientsession(self.hass))
+        iam = IamClient(
+            async_get_clientsession(self.hass), device_id=await async_get_device_id(self.hass)
+        )
         manager = TokenManager(iam, tokens)
         client = GrpcClient(manager)
         account = AccountClient(iam, manager, client)
@@ -186,11 +209,17 @@ class VolvoCarsCnConfigFlow(ConfigFlow, domain=DOMAIN):
                 vehicle.vin: await _async_suggested_name(account, vehicle)
                 for vehicle in vehicles
             }
-        except AuthenticationError:
-            errors["base"] = "invalid_auth"
-            return None
-        except VolvoError:
-            errors["base"] = "cannot_connect"
+        except VolvoError as err:
+            # The login worked (and signed the phone app out); reading the
+            # cars did not. Say so, with what the server answered and the
+            # format (never the value) of the gRPC token.
+            _LOGGER.warning(
+                "Logged in, but reading the cars failed: %s. gRPC token: %s",
+                err,
+                describe_token(manager.tokens.grpc_token),
+            )
+            self._server_message = _describe(err)
+            errors["base"] = "cars_failed"
             return None
         except Exception:
             _LOGGER.exception("Unexpected error while reading the cars")
@@ -219,6 +248,15 @@ class VolvoCarsCnConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_VEHICLE_NAMES: self._chosen_names,
             },
         )
+
+
+def _describe(err: Exception) -> str:
+    """What the server said, for the form: its message and code, else the error."""
+    message = getattr(err, "server_message", None)
+    if message:
+        code = getattr(err, "code", None)
+        return f"{message} ({code})" if code else message
+    return str(err) or type(err).__name__
 
 
 async def _async_suggested_name(account: AccountClient, vehicle: Vehicle) -> str:

@@ -7,6 +7,8 @@ from unittest.mock import MagicMock
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.volvo_cars_cn.api.account import Vehicle
+from custom_components.volvo_cars_cn.api.auth import TokenSet
 from custom_components.volvo_cars_cn.api.errors import (
     AuthenticationError,
     CannotConnectError,
@@ -21,7 +23,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from .conftest import TEST_VIN, StreamHub, fuel, locked, setup_integration
+from .conftest import TEST_TOKENS, TEST_VIN, StreamHub, fuel, locked, setup_integration
 
 
 async def test_setup_and_unload(
@@ -130,6 +132,59 @@ async def test_setup_retry(
     mock_grpc.async_close.assert_awaited_once()
 
 
+async def test_setup_refreshes_the_tokens_first(
+    hass: HomeAssistant,
+    mock_api: StreamHub,
+    mock_iam: MagicMock,
+    mock_account: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Like the app on a cold start: refresh before reading the cars, and save
+    the new tokens, so they survive a restart."""
+    order: list[str] = []
+    refreshed = mock_iam.async_refresh.return_value
+    vehicles = mock_account.async_get_vehicles.return_value
+
+    async def refresh(tokens: TokenSet) -> TokenSet:
+        order.append("refresh")
+        return refreshed
+
+    async def get_vehicles() -> list[Vehicle]:
+        order.append("cars")
+        return vehicles
+
+    mock_iam.async_refresh.side_effect = refresh
+    mock_account.async_get_vehicles.side_effect = get_vehicles
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert order == ["refresh", "cars"]
+    mock_iam.async_refresh.assert_awaited_once_with(TEST_TOKENS)
+    assert mock_config_entry.data[CONF_TOKENS] == {
+        "access_token": "access2",
+        "refresh_token": "refresh2",
+        "global_access_token": "global2",
+        "jwt_token": None,
+    }
+
+
+async def test_setup_with_a_revoked_session_starts_reauth(
+    hass: HomeAssistant,
+    mock_api: StreamHub,
+    mock_iam: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The startup refresh answers HTTP 424 when the phone app logged in again."""
+    mock_iam.async_refresh.side_effect = AuthenticationError("424")
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+
+
 async def test_refreshed_tokens_are_saved(
     hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
 ) -> None:
@@ -142,6 +197,7 @@ async def test_refreshed_tokens_are_saved(
         "access_token": "access2",
         "refresh_token": "refresh2",
         "global_access_token": "global2",
+        "jwt_token": None,
     }
 
 

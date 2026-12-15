@@ -18,19 +18,38 @@ class VolvoError(Exception):
 class AuthenticationError(VolvoError):
     """The credentials or the refresh token were rejected.
 
+    ``code`` and ``server_message`` are what the account API answered, when
+    it answered at all; show them to the user, since the API uses the same
+    refusal for a wrong password and for other reasons.
+
     Recovering needs the user: Home Assistant should start reauthentication.
     Never retry with a password login on our own, since that would sign the
     phone app out (one session per account).
     """
 
+    def __init__(
+        self, message: str, *, code: str | None = None, server_message: str | None = None
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.server_message = server_message
+
 
 class ApiError(VolvoError):
     """The account API answered with an error that is not about credentials."""
 
-    def __init__(self, message: str, *, code: str | None = None, http_status: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        http_status: int | None = None,
+        server_message: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.http_status = http_status
+        self.server_message = server_message
 
 
 class CannotConnectError(ApiError):

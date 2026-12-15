@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 import hashlib
 import hmac
 import json
+import re
 from typing import Any
 
 import aiohttp
@@ -20,16 +21,20 @@ from yarl import URL
 from custom_components.volvo_cars_cn.api.auth import (
     APIG_APP_KEY,
     APIG_APP_SECRET,
+    APP_VERSION,
     ApigSigner,
     IamClient,
     TokenManager,
     TokenSet,
+    describe_token,
+    describe_token_fields,
     normalize_phone,
 )
 from custom_components.volvo_cars_cn.api.errors import (
     ApiError,
     AuthenticationError,
     CannotConnectError,
+    RequestRefusedError,
     TokenExpiredError,
 )
 
@@ -142,12 +147,13 @@ def test_tokenset_prefers_global_token_and_reads_expiry() -> None:
     assert TokenSet.from_dict(tokens.as_dict()) == tokens
 
 
-def test_tokenset_falls_back_and_merges() -> None:
-    old = TokenSet("acc", "ref", "glob")
-    new = TokenSet.from_response({"accessToken": "acc2"}, previous=old)
-    assert new == TokenSet("acc2", "ref", "glob")
+def test_tokenset_from_an_answer_replaces_everything() -> None:
+    """Like the app, a token answer replaces all tokens; nothing is merged."""
+    new = TokenSet.from_response({"accessToken": "acc2", "refreshToken": "ref2"})
+    assert new == TokenSet("acc2", "ref2", None, None)
     plain = TokenSet("opaque", "ref")
-    assert plain.grpc_token == "opaque"
+    # The gRPC services refuse the access token, so it is never used there.
+    assert plain.grpc_token is None
     assert plain.grpc_token_expires_at is None
 
 
@@ -203,7 +209,8 @@ async def test_login_request() -> None:
 
     result = await iam.async_login("13800138000", "pw")
 
-    assert result.tokens == TokenSet("acc", "ref", "glob")
+    # Like the app, the gRPC token is left to the token refresh that follows.
+    assert result.tokens == TokenSet("acc", "ref", None)
     assert result.account_id is None
     req = session.requests[0]
     assert req["method"] == "POST"
@@ -215,17 +222,152 @@ async def test_login_request() -> None:
     }
     headers = req["headers"]
     assert headers["apikey"] == "volvoKey"
+    assert headers["content-type"] == "application/json"
     assert headers["content-length"] == str(len(req["data"]))
     assert headers["v587sign"].startswith(f"SDK-HMAC-SHA256 Access={KEY}, ")
 
 
+async def test_requests_carry_the_app_headers() -> None:
+    """Headers as the official app sends them; the device headers never change."""
+    session = FakeSession(ok(TOKENS), ok([]))
+    iam = IamClient(session, ApigSigner(KEY, SECRET), device_id="dev-1")
+
+    await iam.async_login("13800138000", "pw")
+    await iam.async_get_vehicles("acc")
+
+    login, cars = (req["headers"] for req in session.requests)
+    assert login["version"] == APP_VERSION
+    assert login["user-agent"] == f"vca_ios/{APP_VERSION}"
+    assert login["platform"] == "iOS"
+    assert login["accept-language"] == "zh"
+    assert login["deviceid"] == cars["deviceid"] == "dev-1"
+    assert login["uuid"] == cars["uuid"]
+    assert re.fullmatch(r"[0-9a-f]{64}", login["uuid"])
+    # One "uuid" per process, like the app; it does not come from the device ID.
+    other = IamClient(FakeSession(), ApigSigner(KEY, SECRET), device_id="dev-2")
+    assert other._base_headers("/x", has_body=False)["uuid"] == login["uuid"]
+    assert login["uuid"] != hashlib.sha256(b"dev-1").hexdigest()
+    assert cars["content-type"] == "application/json; charset=utf-8"
+    # Only the login and the token refresh carry the API key.
+    assert "apikey" not in cars
+    # Every header is signed, the user agent included.
+    assert "SignedHeaders=accept;accept-language;apikey;content-length;content-type;" \
+        "deviceid;host;platform;user-agent;uuid;version;x-ca-timestamp;x-ca-version;" \
+        "x-sdk-content-sha256;x-sdk-date," in login["v587sign"]
+
+
+def test_device_id_defaults_to_a_random_stable_uuid() -> None:
+    iam = IamClient(FakeSession(), ApigSigner(KEY, SECRET))
+    first = iam._base_headers("/x", has_body=False)
+    second = iam._base_headers("/x", has_body=False)
+    assert first["deviceid"] == second["deviceid"]
+    assert re.fullmatch(r"[0-9a-f-]{36}", first["deviceid"])
+
+
+async def test_refused_login_keeps_the_server_message() -> None:
+    session = FakeSession((200, {"success": False, "code": 500, "errCode": "App900028", "errMsg": "网络异常，请重试"}))
+    iam = IamClient(session, ApigSigner(KEY, SECRET))
+
+    with pytest.raises(AuthenticationError) as info:
+        await iam.async_login("13800138000", "pw")
+
+    assert info.value.code == "App900028"
+    assert info.value.server_message == "网络异常，请重试"
+
+
+
+async def test_car_list_sends_only_the_bearer() -> None:
+    """Like the official app: no X-Token next to the bearer token."""
+    session = FakeSession(ok([]))
+    iam = IamClient(session, ApigSigner(KEY, SECRET))
+
+    await iam.async_get_vehicles("acc")
+
+    headers = session.requests[0]["headers"]
+    assert headers["authorization"] == "Bearer acc"
+    assert "x-token" not in {name.lower() for name in headers}
+
+
+def test_token_set_keeps_the_jwt_token() -> None:
+    tokens = TokenSet.from_response({**TOKENS, "jwtToken": "jwt"})
+    assert tokens.jwt_token == "jwt"
+    assert TokenSet.from_dict(tokens.as_dict()) == tokens
+    # A refresh answer without jwtToken drops it, like the app.
+    assert TokenSet.from_response({"accessToken": "a2", "refreshToken": "r2"}).jwt_token is None
+    # Entries saved before jwt_token existed still load.
+    assert TokenSet.from_dict({"access_token": "a", "refresh_token": "r"}).jwt_token is None
+
+
+async def test_gateway_error_format_is_read() -> None:
+    """The API gateway answers with error_code / error_msg."""
+    session = FakeSession((401, {"error_code": "APIG.0301", "error_msg": "Incorrect authentication"}))
+    iam = IamClient(session, ApigSigner(KEY, SECRET))
+
+    with pytest.raises(AuthenticationError) as info:
+        await iam.async_login("13800138000", "pw")
+
+    assert info.value.code == "APIG.0301"
+    assert info.value.server_message == "Incorrect authentication"
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 500])
+async def test_other_http_errors_do_not_sign_out(status: int) -> None:
+    """Only HTTP 424 signs the app out; other error statuses fail the request."""
+    session = FakeSession(
+        (status, {"error_code": "APIG.0301", "error_msg": "Incorrect authentication"})
+    )
+    iam = IamClient(session, ApigSigner(KEY, SECRET))
+
+    with pytest.raises(ApiError) as info:
+        await iam.async_get_vehicles("acc")
+    assert not isinstance(info.value, TokenExpiredError)
+    assert info.value.http_status == status
+    assert info.value.code == "APIG.0301"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"code": 401, "errCode": "App300005", "errMsg": "refreshToken failed"},
+        {"code": "200", "success": True, "data": TOKENS},
+        {},
+        "",
+    ],
+)
+async def test_any_http_424_signs_out(body: Any) -> None:
+    """The app signs out on HTTP 424 without looking at the body."""
+    for call in ("refresh", "cars"):
+        iam = IamClient(FakeSession((424, body)), ApigSigner(KEY, SECRET))
+        with pytest.raises(AuthenticationError):
+            if call == "refresh":
+                await iam.async_refresh(TokenSet("acc", "ref"))
+            else:
+                await iam.async_get_vehicles("acc")
+
+
+
+async def test_revoked_refresh_token_as_the_server_answers_it() -> None:
+    """The real answer to a bad refresh token has both code 401 and an errCode."""
+    session = FakeSession(
+        (424, {"success": False, "code": 401, "errCode": "App300005", "errMsg": "refreshToken failed"})
+    )
+    iam = IamClient(session, ApigSigner(KEY, SECRET))
+
+    with pytest.raises(AuthenticationError) as info:
+        await iam.async_refresh(TokenSet("acc", "bad"))
+
+    assert info.value.code == "App300005"
+
+
 async def test_refresh_request_encodes_token_in_query() -> None:
-    session = FakeSession(ok({"accessToken": "acc2", "globalAccessToken": "glob2"}))
+    session = FakeSession(
+        ok({"accessToken": "acc2", "refreshToken": "ref2", "globalAccessToken": "glob2"})
+    )
     iam = IamClient(session, ApigSigner(KEY, SECRET), base_url="https://api.example.test")
 
-    tokens = await iam.async_refresh(TokenSet("acc", "r/e+f=", "glob"))
+    tokens = await iam.async_refresh(TokenSet("acc", "r/e+f=", "glob", "jwt"))
 
-    assert tokens == TokenSet("acc2", "r/e+f=", "glob2")
+    assert tokens == TokenSet("acc2", "ref2", "glob2", None)
     req = session.requests[0]
     assert req["method"] == "GET"
     assert req["data"] is None
@@ -283,16 +425,38 @@ async def test_get_vehicles_needs_a_list() -> None:
 @pytest.mark.parametrize(
     "answer",
     [
-        (200, {"code": "40105", "success": False}),
-        (200, {"resultCode": "App300008", "success": False}),
-        (401, {"errCode": "10001"}),
         (403, "", {"X-Ca-Error-Code": "A403JE"}),
+        (200, {"resultCode": "40105", "success": False}),
+        (401, {"resultCode": 40105}),
+        (200, {"code": "10001", "success": False}),
+        (401, {"code": 10001}),
+        (403, {"errCode": "App300008"}),
     ],
 )
 async def test_expired_access_token(answer: tuple[Any, ...]) -> None:
+    """The app's exact test: refresh the token and repeat the request."""
     iam = IamClient(FakeSession(answer), ApigSigner(KEY, SECRET))
     with pytest.raises(TokenExpiredError):
         await iam.async_get_vehicles("acc")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # The header counts only with HTTP 403.
+        (401, "", {"X-Ca-Error-Code": "A403JE"}),
+        # So does errCode App300008.
+        (200, {"errCode": "App300008", "success": False}),
+        # 40105 counts only as resultCode, 10001 only as code.
+        (200, {"code": "40105", "success": False}),
+        (200, {"resultCode": "10001", "success": False}),
+    ],
+)
+async def test_not_an_expired_access_token(answer: tuple[Any, ...]) -> None:
+    iam = IamClient(FakeSession(answer), ApigSigner(KEY, SECRET))
+    with pytest.raises(ApiError) as info:
+        await iam.async_get_vehicles("acc")
+    assert not isinstance(info.value, TokenExpiredError)
 
 
 async def test_revoked_refresh_token_needs_reauth() -> None:
@@ -447,20 +611,144 @@ def test_bad_jwt_payload_has_no_expiry() -> None:
     assert TokenSet("a", "r", "x.bnVsbA.y").grpc_token_expires_at is None  # payload: null
 
 
-async def test_refused_with_auth_code_needs_reauth() -> None:
+async def test_refused_refresh_does_not_sign_out() -> None:
+    """Without HTTP 424 a refused refresh only fails, as in the app."""
     session = FakeSession((200, {"code": "401", "success": False, "message": "expired"}))
     iam = IamClient(session, ApigSigner(KEY, SECRET))
 
-    with pytest.raises(AuthenticationError):
+    with pytest.raises(RequestRefusedError):
         await iam.async_refresh(TokenSet("acc", "ref"))
 
 
 async def test_opaque_token_is_not_refreshed_proactively() -> None:
     iam = FakeIam()
-    manager = TokenManager(iam, TokenSet("opaque", "ref"))
+    manager = TokenManager(iam, TokenSet("acc", "ref", "opaque"))
 
     assert await manager.async_get_grpc_token() == "opaque"
     assert iam.calls == []
+
+
+async def test_missing_grpc_token_is_fetched_with_a_refresh() -> None:
+    """Like the app's GlobalAccessTokenController: no token, ask for one."""
+    iam = FakeIam(TokenSet("acc2", "ref2", "glob2"))
+    saved: list[TokenSet] = []
+    manager = TokenManager(iam, TokenSet("acc", "ref"), on_refresh=saved.append)
+
+    assert await manager.async_get_grpc_token() == "glob2"
+    assert len(iam.calls) == 1
+    assert saved == [TokenSet("acc2", "ref2", "glob2")]
+
+
+async def test_no_grpc_token_even_after_refresh_is_an_error() -> None:
+    mono = Clock(500.0)
+    iam = FakeIam(TokenSet("acc2", "ref2"), TokenSet("acc3", "ref3"))
+    manager = TokenManager(iam, TokenSet("acc", "ref"), monotonic=mono)
+
+    with pytest.raises(ApiError, match="globalAccessToken"):
+        await manager.async_get_grpc_token()
+    # Within the next minute it does not ask again on every call.
+    mono.now += 30
+    with pytest.raises(ApiError):
+        await manager.async_get_grpc_token()
+    assert len(iam.calls) == 1
+    mono.now += 31
+    with pytest.raises(ApiError):
+        await manager.async_get_grpc_token()
+    assert len(iam.calls) == 2
+
+
+async def test_refresh_sends_the_bearer_like_the_app() -> None:
+    session = FakeSession((200, {"code": "200", "success": True, "data": TOKENS}))
+    iam = IamClient(session, ApigSigner(KEY, SECRET))
+
+    tokens = await iam.async_refresh(TokenSet("acc", "ref", "glob", "jwt"))
+
+    headers = session.requests[0]["headers"]
+    assert headers["authorization"] == "Bearer acc"
+    assert headers["apikey"] == "volvoKey"
+    assert "x-token" not in {name.lower() for name in headers}
+    # The gRPC token comes from the refresh answer.
+    assert tokens.grpc_token == "glob"
+
+
+async def test_refresh_with_expired_bearer_is_not_token_expired() -> None:
+    """The app's token-expired rule leaves out the refresh itself."""
+    session = FakeSession(
+        (403, {"code": 403, "success": False, "errCode": "App300008", "errMsg": "Token failure"})
+    )
+    iam = IamClient(session, ApigSigner(KEY, SECRET))
+
+    with pytest.raises(ApiError) as exc_info:
+        await iam.async_refresh(TokenSet("acc", "ref"))
+    assert not isinstance(exc_info.value, TokenExpiredError | AuthenticationError)
+
+
+def b64url(data: Any) -> str:
+    return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+
+
+def test_token_fields_are_described_without_values() -> None:
+    header = b64url({"alg": "RS256", "kid": "secret-kid"})
+    claims = b64url(
+        {"iss": "https://idp.example.test/as", "exp": 2_000_000_000, "sub": "secret-sub",
+         "firstName": "secret-name", "aud": ["secret-aud"]}
+    )
+    jwt = f"{header}.{claims}.c2lnbmF0dXJl"
+    text = describe_token_fields(
+        {"accessToken": "secret-access", "refreshToken": "", "globalAccessToken": jwt}
+    )
+    assert text == (
+        "accessToken: not a JWT (13 chars, 1 parts); refreshToken: missing; "
+        f"globalAccessToken: JWT ({len(jwt)} chars, 3 parts, "
+        f"segments {[len(part) for part in jwt.split('.')]}, "
+        "header {alg='RS256', kid: str}, "
+        "claims {iss: str, host idp.example.test, exp: int (s), sub: str, "
+        "firstName: str, aud: list}); "
+        "jwtToken: missing"
+    )
+    assert "secret" not in text
+
+
+@pytest.mark.parametrize(
+    ("token", "expected"),
+    [
+        (" a.b.c", "surrounding whitespace"),
+        ("ab+/.cd.ef", "characters outside base64url"),
+        ("abc.def.ghi", "not a JWT: not JSON"),
+        (f"{b64url({'alg': 'x'})}.{b64url({'exp': 2_000_000_000_000})}.s", "exp: int (ms)"),
+        (f"{b64url({'alg': 'x'})}.{b64url({'exp': '2000000000'})}.s", "exp: str"),
+        (f"{b64url([1])}.{b64url(None)}.s", "header list, claims null"),
+        (None, "missing"),
+    ],
+)
+def test_token_format_details(token: str | None, expected: str) -> None:
+    assert expected in describe_token(token)
+
+
+async def test_login_leaves_the_grpc_token_to_a_refresh(caplog: pytest.LogCaptureFixture) -> None:
+    """The app never uses the login answer's globalAccessToken."""
+    session = FakeSession(ok({**TOKENS, "jwtToken": "jwt"}))
+    iam = IamClient(session, ApigSigner(KEY, SECRET))
+
+    with caplog.at_level("DEBUG"):
+        result = await iam.async_login("13800138000", "pw")
+
+    assert result.tokens == TokenSet("acc", "ref", None, "jwt")
+    # The login answer's tokens are still described in the debug log.
+    assert "globalAccessToken: not a JWT (4 chars, 1 parts)" in caplog.text
+    assert "WARNING" not in caplog.text
+
+
+async def test_refresh_without_grpc_token_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    session = FakeSession(ok({"accessToken": "acc2", "refreshToken": "ref2"}))
+    iam = IamClient(session, ApigSigner(KEY, SECRET))
+
+    tokens = await iam.async_refresh(TokenSet("acc", "ref", "old-glob"))
+
+    # Replaced, not kept: the old gRPC token is gone too.
+    assert tokens.grpc_token is None
+    assert "answered without a gRPC token" in caplog.text
+    assert "globalAccessToken: missing" in caplog.text
 
 
 async def test_default_signer_uses_the_app_key() -> None:

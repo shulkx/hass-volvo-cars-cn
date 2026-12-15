@@ -43,6 +43,10 @@ class Method:
     response_type: type[Message]
     host: Host = Host.STATUS
     server_streaming: bool = True
+    # Whether calls carry the car's VIN as ``vin`` metadata. The official app
+    # leaves it out for a few services, which take the VIN from the request
+    # or need none.
+    vin_metadata: bool = True
 
     @property
     def name(self) -> str:
@@ -88,6 +92,7 @@ STATUS_METHODS: dict[DataSource, Method] = {
         "/services.vehiclestates.precleaning.PreCleaningService/GetPreCleaning",
         pre_cleaning_pb2.GetPreCleaningRequest,
         pre_cleaning_pb2.GetPreCleaningResponse,
+        vin_metadata=False,
     ),
     DataSource.LOCATION: Method(
         "/dtlinternet.DtlInternetService/StreamLastKnownLocations",
@@ -145,6 +150,7 @@ GET_PREFERENCES = Method(
     preferences_pb2.GetPreferencesRequest,
     preferences_pb2.GetPreferencesResponse,
     server_streaming=False,
+    vin_metadata=False,
 )
 
 

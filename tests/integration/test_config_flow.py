@@ -109,11 +109,30 @@ async def test_login_errors(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures("mock_account", "mock_grpc")
+async def test_refused_login_shows_server_message(
+    hass: HomeAssistant, mock_iam: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The API refuses a wrong password and other problems alike: show what it said."""
+    mock_iam.async_login.side_effect = AuthenticationError(
+        "refused", code="App900028", server_message="网络异常，请重试"
+    )
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["description_placeholders"] == {"server_message": "-"}
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
+
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert result["description_placeholders"] == {"server_message": "网络异常，请重试 (App900028)"}
+    assert "Login refused: code App900028" in caplog.text
+    assert USER_INPUT[CONF_PASSWORD] not in caplog.text
+
+
 @pytest.mark.parametrize(
     ("error", "reason"),
     [
-        (AuthenticationError("revoked"), "invalid_auth"),
-        (CannotConnectError("down"), "cannot_connect"),
+        (AuthenticationError("revoked"), "cars_failed"),
+        (CannotConnectError("down"), "cars_failed"),
         (RuntimeError("boom"), "unknown"),
     ],
 )
@@ -138,6 +157,25 @@ async def test_car_list_errors(
     mock_account.async_get_vehicles.return_value = vehicles
     result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+
+@pytest.mark.usefixtures("mock_iam", "mock_grpc")
+async def test_car_list_failure_shows_server_message(
+    hass: HomeAssistant, mock_account: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """After a working login, a refused car list says so instead of blaming the password."""
+    mock_account.async_get_vehicles.side_effect = AuthenticationError(
+        "listBindCar: HTTP 401", code="APIG.0301", server_message="Incorrect authentication"
+    )
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
+
+    assert result["errors"] == {"base": "cars_failed"}
+    assert result["description_placeholders"] == {
+        "server_message": "Incorrect authentication (APIG.0301)"
+    }
+    assert "reading the cars failed" in caplog.text
 
 
 @pytest.mark.parametrize("vehicles", [[]])

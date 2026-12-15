@@ -15,33 +15,51 @@
 
 ## 鉴权与会话
 
-- gRPC 每次调用都带两个 metadata：`authorization: Bearer <token>` 和 `vin: <VIN>`。
-  - 令牌用登录回包里的 `globalAccessToken`（JWT），和官方 App 一样。
-  - App 在 JWT 的 `exp` 前 30 秒内刷新令牌。
+- gRPC 调用带 metadata `authorization: Bearer <token>`。
+  - 大多数服务还带 `vin: <VIN>`。官方 App 对预净化状态（`PreCleaningService/GetPreCleaning`）和车辆偏好（`CarPreferences/GetPreferences`）不带（这两个请求的正文里本来就有 VIN）。集成照做。
+  - 令牌是刷新令牌回包里的 `globalAccessToken`（JWT）。官方 App 登录后不用登录回包里的这个令牌，而是马上刷新一次令牌，用刷新回包里的那个。集成照做。
+  - App 在 JWT 的 `exp` 前 30 秒内刷新令牌；每次冷启动也先刷新一次。集成每次加载（包括 HA 重启）时同样先刷新。
+  - 刷新回包整体替换旧令牌，不和旧值合并。回包里有全部四个令牌。
+  - `accessToken` 只用于账号接口，不能拿来调 gRPC。
+  - gRPC 服务对解析不了的令牌回 `UNAUTHENTICATED`「Unauthorized: malformed_token」，对格式对但无效的 JWT 回「Unauthorized: invalid_token」（2026-12-15 用假令牌实测）。
 - 账号体系（IAM）对每个「用户 + appId」只保留一个会话。原生 App 的 appId 是 `267`。
   - 集成用账号密码走 `POST /app/iam/api/v1/auth` 登录，占用的正是这个会话，所以会和手机 App 互相顶号。
-  - 手机上重新登录，会吊销集成手里的 refreshToken（`/app/iam/api/v1/refreshToken` 返回 HTTP 424，正文 `code: 401`）。
+  - 手机上重新登录，会吊销集成手里的 refreshToken（`/app/iam/api/v1/refreshToken` 返回 HTTP 424，正文 `code: 401`、`errCode: App300005`）。
   - 集成用密码重新登录，也会把手机 App 顶下线。
 
 ### 账号接口（`apigateway.digitalvolvo.com`）
 
-按官方 App 的实现整理。登录还没有实测。
+按官方 App 的实现整理。登录和车辆列表已经实测通过（2026-12-15）。
 
 | 用途 | 请求 |
 |---|---|
 | 登录 | `POST /app/iam/api/v1/auth`，JSON `{"authType": "password", "phoneNumber": "0086<手机号>", "password": "<密码>"}` |
-| 刷新令牌 | `GET /app/iam/api/v1/refreshToken?refreshToken=<refreshToken>` |
+| 刷新令牌 | `GET /app/iam/api/v1/refreshToken?refreshToken=<refreshToken>`，和其他账号接口一样带 `authorization: Bearer <accessToken>` |
 | 车辆列表 | `GET /app/account/vehicles/api/v1/owner/listBindCar`，带 `authorization: Bearer <accessToken>` |
 
 - 回包是 `{code, success, message, data}`。成功时 `success` 为 true（没有这个字段时看 `code` 是不是 200 或 0）。
-- 登录和刷新的 `data` 里有 `accessToken`、`refreshToken`、`globalAccessToken`、`expiresIn` 等。登录回包还有 `userId`、`memberId`、`customerId` 等账号标识，集成用第一个非空的做配置条目的唯一 ID。
+- 登录失败时 HTTP 状态仍是 200，回包是 `success: false`，`errCode` 和 `errMsg` 给出原因。密码错误和其他原因用的是同一种回包，所以集成会把 `errMsg` 原样显示给用户。
+- 缺少 `version` 时，登录一律回 `App900028`「网络异常，请重试」；带上以后才会真正校验手机号和密码（例如格式不对回 `9202`）。`deviceid`、`uuid` 不是必需的（2026-12-15 用假号码实测，版本号 5.53.1 和 5.55.2 都能过）。集成仍按官方 App 的格式发这些请求头，见下。
+- 车辆列表 `GET /app/account/vehicles/api/v1/owner/listBindCar` 只带 `authorization: Bearer <accessToken>`，App 不带 `X-Token`。令牌无效时回 HTTP 403，正文 `code: 403`、`errCode: App300008`「Token failure」（2026-12-15 用假令牌实测）。
+- 账号接口回 HTTP 424 时，官方 App 不看正文，一律退出登录。刷新令牌无效时就这样回：HTTP 424，正文里同时有 `code: 401` 和 `errCode: App300005`「refreshToken failed」。
+  - 集成遇到任何 424 都要求重新登录。
+  - 其他错误状态（例如 401、403、5xx）和 `success: false`，App 只当这次请求失败，不退出登录。集成同样只当请求失败，稍后重试。
+  - 登录例外：登录被拒（`success: false` 或 HTTP 4xx）时，表单显示服务器的原话。
+- API 网关自己拒绝请求时，回包用另一种格式：`error_code` / `error_msg`。
+- 登录和刷新的 `data` 里都有 `accessToken`、`refreshToken`、`globalAccessToken`、`jwtToken`、`expiresIn`（秒，字符串）等。集成在调试日志里记下这些令牌的格式（JWT 头部字段、声明名和类型），从不记令牌本身。登录回包还有 `userId`、`memberId`、`customerId` 等账号标识，集成用第一个非空的做配置条目的唯一 ID。
 - 车辆列表的 `data` 是数组，每辆车有 `vinCode`、`seriesName`（车系）、`modelName`、`modelYear`、`licencePlate` 等。
-- 带令牌的请求遇到下面任一情况，说明 accessToken 过期了，要刷新令牌后重发（和 App 一样）：
-  - 响应头 `X-Ca-Error-Code: A403JE`；
-  - 正文的 `resultCode`、`code` 或 `errCode` 是 `40105`、`10001` 或 `App300008`。
-- 每个请求都带这些请求头：
-  - `X-Ca-Timestamp`（毫秒）、`X-Ca-Version: 1.0`、`platform: android`、`apikey: volvoKey`；
-  - `Content-Type` 和 `Accept` 都是 `application/json; charset=utf-8`；
+- 带令牌的请求遇到下面任一情况，说明 accessToken 过期了，要刷新令牌后重发。条件和 App 完全一样：
+  - HTTP 403，且响应头 `X-Ca-Error-Code: A403JE`；
+  - 正文 `resultCode` 是 `40105`；
+  - 正文 `code` 是 `10001`；
+  - HTTP 403，且正文 `errCode` 是 `App300008`。
+- 刷新令牌请求本身不套用上面的过期规则。
+- 请求头和官方 App（iOS 版 5.72.0）一致：
+  - `user-agent: vca_ios/5.72.0`、`platform: iOS`、`version: 5.72.0`、`accept-language: zh`、`x-ca-version: 1.0`、`x-ca-timestamp`（毫秒）；
+  - `deviceid`：小写 UUID，同一台设备固定不变；
+  - `uuid`：64 位十六进制，App 每次启动时随机生成一个，之后不变。集成每次 HA 启动时生成一个；
+  - `accept: application/json; charset=utf-8`；有 JSON 正文时 `content-type: application/json`，没有时 `application/json; charset=utf-8`；
+  - 只有登录和刷新令牌带 `apikey: volvoKey`；
   - 签名头 `v587sign`，见下。
 
 签名用华为云 API 网关（APIG）的 SDK-HMAC-SHA256 方案：
@@ -168,4 +186,4 @@ App 运行时从云端配置的 `c3Lbs.url` 取这个地址。但云端配置按
 | 1 CANCELLED，消息 `RST_STREAM closed stream. HTTP/2 error code: INTERNAL_ERROR` | 网关重置了这条流（实测在第 46 秒出现过一次） | 稍等后重开。官方 App 对 CANCELLED 不重开，我们要重开 |
 | 9 FAILED_PRECONDITION | 车辆不支持这个功能 | 不再重试，隐藏或禁用对应实体 |
 | 12 UNIMPLEMENTED（`RNF`） | 国内没有部署 | 不再重试 |
-| 16 UNAUTHENTICATED | 令牌失效 | 刷新令牌后重连 |
+| 16 UNAUTHENTICATED | 令牌失效 | 官方 App 不处理这个状态（下次调用前令牌快过期了才刷新）。集成会刷新一次令牌再重连，刷新后仍被拒才要求重新登录 |

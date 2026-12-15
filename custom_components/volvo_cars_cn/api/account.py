@@ -89,7 +89,7 @@ class AccountClient:
 
         Refreshes the tokens and retries once if the access token expired.
         """
-        await self._tokens.async_get_grpc_token()  # refreshes if about to expire
+        await self._tokens.async_refresh_if_needed()
         started = self._tokens.monotonic()
         try:
             items = await self._iam.async_get_vehicles(self._tokens.tokens.access_token)

@@ -25,11 +25,15 @@ from .services import Host, Method
 
 _LOGGER = logging.getLogger(__name__)
 
+# The user agent of the official app's gRPC library; gRPC appends its own.
+GRPC_USER_AGENT: Final = "dart-grpc/2.0.0"
+
 # Keepalive like the official app: ping every 30 s, give up after 5 s, also
 # while no call is active. max_pings_without_data=0 lifts gRPC's default
 # limit of two pings between data frames, which would otherwise stop the
 # pings on a quiet stream.
 CHANNEL_OPTIONS: Final[tuple[tuple[str, Any], ...]] = (
+    ("grpc.primary_user_agent", GRPC_USER_AGENT),
     ("grpc.keepalive_time_ms", 30_000),
     ("grpc.keepalive_timeout_ms", 5_000),
     ("grpc.keepalive_permit_without_calls", 1),
@@ -55,7 +59,7 @@ class TokenProvider(Protocol):
     async def async_get_grpc_token(self) -> str:
         """Return a valid bearer token."""
 
-    async def async_force_refresh(self, since: float | None = None) -> str:
+    async def async_force_refresh(self, since: float | None = None) -> str | None:
         """Refresh after UNAUTHENTICATED; see TokenManager."""
 
     def monotonic(self) -> float:
@@ -104,9 +108,10 @@ class GrpcClient:
             self._callables[method.path] = callable_
         return callable_
 
-    async def _metadata(self, vin: str) -> tuple[tuple[str, str], ...]:
+    async def _metadata(self, method: Method, vin: str) -> tuple[tuple[str, str], ...]:
         token = await self._tokens.async_get_grpc_token()
-        return (("authorization", f"Bearer {token}"), ("vin", vin))
+        metadata = (("authorization", f"Bearer {token}"),)
+        return (*metadata, ("vin", vin)) if method.vin_metadata else metadata
 
     def monotonic(self) -> float:
         """Clock for refresh bookkeeping; pass its value to async_refresh_token."""
@@ -125,7 +130,7 @@ class GrpcClient:
         """Start a server-streaming call. The caller must cancel it when done."""
         if not method.server_streaming:
             raise ValueError(f"{method.path} is not server streaming")
-        metadata = await self._metadata(vin)
+        metadata = await self._metadata(method, vin)
         return self._multicallable(method)(request, metadata=metadata, timeout=timeout)
 
     async def async_call(
@@ -136,7 +141,7 @@ class GrpcClient:
             raise ValueError(f"{method.path} is server streaming")
         for attempt in range(2):
             started = self.monotonic()
-            metadata = await self._metadata(vin)
+            metadata = await self._metadata(method, vin)
             try:
                 return await self._multicallable(method)(
                     request, metadata=metadata, timeout=timeout

@@ -36,9 +36,10 @@
     },
     "error": {
       "invalid_phone": "Enter a valid phone number.",
-      "invalid_auth": "Wrong phone number or password.",
+      "invalid_auth": "Login refused: {server_message}. Check the phone number and password.",
       "cannot_connect": "Could not reach the Volvo Cars servers. Try again later.",
-      "unknown": "Unexpected error. See the logs for details."
+      "unknown": "Unexpected error. See the logs for details.",
+      "cars_failed": "Logged in, but reading the cars failed: {server_message}"
     },
     "abort": {
       "already_configured": "This account is already set up.",
