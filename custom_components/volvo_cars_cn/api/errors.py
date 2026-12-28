@@ -6,9 +6,10 @@ to HomeAssistantError, ConfigEntryAuthFailed and friends.
 
 from __future__ import annotations
 
-from .proto import invocation_pb2
+from .proto import engine_remote_start_pb2, invocation_pb2
 
 Status = invocation_pb2.Status
+EngineStartError = engine_remote_start_pb2.EngineRemoteStart.ErrorType
 
 
 class VolvoError(Exception):
@@ -103,6 +104,32 @@ COMMAND_STATUS_KEYS: dict[int, str] = {
     Status.INVOCATION_SPECIFIC_ERROR: "invocation_specific_error",
     Status.NOT_ALLOWED_CONFLICTING_INVOCATION: "conflicting_invocation",
 }
+
+# Why the car did not start remotely, from the remote start state. The command
+# itself only fails with a generic status.
+ENGINE_START_ERROR_KEYS: dict[int, str] = {
+    EngineStartError.ERROR_TYPE_EXCEEDED_MAX_ATTEMPT: "max_attempts",
+    EngineStartError.ERROR_TYPE_CAR_UNLOCKED: "car_unlocked",
+    EngineStartError.ERROR_TYPE_KEY_IN_CAR: "key_in_car",
+    EngineStartError.ERROR_TYPE_DOOR_OPEN: "door_open",
+    EngineStartError.ERROR_TYPE_HOOD_OPEN: "hood_open",
+    EngineStartError.ERROR_TYPE_INCORRECT_GEAR: "incorrect_gear",
+    EngineStartError.ERROR_TYPE_PERSON_IN_CAR: "person_in_car",
+    EngineStartError.ERROR_TYPE_PEDAL_PRESSED: "pedal_pressed",
+    EngineStartError.ERROR_TYPE_LOW_FUEL: "low_fuel",
+    EngineStartError.ERROR_TYPE_LOW_BATTERY: "low_battery",
+    EngineStartError.ERROR_TYPE_LOW_BATTERY_AND_FUEL: "low_battery_and_fuel",
+    EngineStartError.ERROR_TYPE_CHARGER_PLUGGED: "charger_plugged",
+    EngineStartError.ERROR_TYPE_ENGINE_COOLANT_FAULT: "engine_coolant",
+    EngineStartError.ERROR_TYPE_BATTERY_COOLANT_FAULT: "battery_coolant",
+    EngineStartError.ERROR_TYPE_SERVICE_REQUIRED: "service_required",
+    EngineStartError.ERROR_TYPE_OTHER: "other",
+}
+
+
+def engine_start_error_key(error: int) -> str | None:
+    """Name of the reason; None without an error, "other" for one not known here."""
+    return ENGINE_START_ERROR_KEYS.get(error, "other") if error else None
 
 
 class CommandError(VolvoError):

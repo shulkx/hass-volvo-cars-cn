@@ -1,7 +1,7 @@
-// Last known car position.
+// Where the car was last parked.
 //
-// Service: dtlinternet.DtlInternetService/StreamLastKnownLocations on the
-// location host (server streaming). Coordinates are GCJ-02.
+// Service: dtlinternet.DtlInternetService/StreamLastParkedLocations
+// (server streaming, location host). Coordinates are GCJ-02.
 
 syntax = "proto3";
 
@@ -15,15 +15,11 @@ message Location {
   volvo_cars_cn.common.Timestamp timestamp = 3;
 }
 
-message LastKnownLocation {
+message LastParkedLocation {
   string vin = 1;
-  double longitude = 2;
-  double latitude = 3;
-  // Unit not verified yet.
-  uint64 timestamp = 4;
-  Location location = 5;
+  Location location = 2;
 }
 
-message LastKnownLocationRequest {
+message LastParkedLocationRequest {
   string vin = 1;
 }

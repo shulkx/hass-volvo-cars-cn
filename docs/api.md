@@ -97,15 +97,16 @@
 |---|---|---|
 | `services.vehiclestates.exterior.ExteriorService/GetExterior` | 中控锁 2（1 开 / 2 锁）；四门 3–6；四窗 7–10；引擎盖 11；尾门 12；油箱盖 13；天窗 14；防盗警报 15（1 正常 / 2 触发）；尾门锁 16（定义里有） | 车门车窗的取值：1 开、2 关、3 半开。实测车辆不发送油箱盖字段 |
 | `services.vehiclestates.fuel.FuelService/GetFuel` | 续航公里 2；平均油耗 3；油量 4；续航英里 5；自动清零的平均油耗 6（定义里有） | |
-| `services.vehiclestates.odometer.OdometerService/GetOdometer` | 总里程（米）2；小计里程 A/B 3/4；平均速度 5 | 字段 6–8 不发（定义里是自动清零的平均速度、充电后里程、充电后平均速度） |
+| `services.vehiclestates.odometer.OdometerService/GetOdometer` | 总里程（米）2；小计里程 A/B 3/4；平均速度 5 | 字段 6–8 不发（定义里是自动清零的平均速度、充电后里程、充电后平均速度）。车上报时会推送（实测） |
 | `services.vehiclestates.availability.AvailabilityService/GetAvailability` | 在线状态 3；不可用原因 4；使用模式 5 | 没有字段 2。使用模式枚举：ABANDONED / INACTIVE / CONVENIENCE / ACTIVE / DRIVING / ENGINE_ON / ENGINE_OFF，实测熄火时为 7（ENGINE_OFF） |
-| `services.vehiclestates.engineremotestart.EngineRemoteStartService/GetEngineRemoteStart` | 发动机运行状态 2（1 关 / 2 启动中 / 3 运行 / 4 停止中）；错误 3；开始 / 结束时间 4/5 | 错误取值 0–16，例如 2 车没锁、3 钥匙在车内、4 车门开着、5 引擎盖开着 |
+| `services.vehiclestates.engineremotestart.EngineRemoteStartService/GetEngineRemoteStart` | 发动机运行状态 2（1 关 / 2 启动中 / 3 运行 / 4 停止中）；错误 3；开始 / 结束时间 4/5 | 错误取值 0–16，见下文「远程启动失败」。官方 App 只把 3 显示为「运行中」，其他都是「未运行」；错误只在车端状态时间后约 5 分钟内提示 |
 | `services.vehiclestates.precleaning.PreCleaningService/GetPreCleaning` | 运行状态 6（1 运行 / 2 关闭 / 3 等待）；启动原因 7（1 远程 / 2 车内手动）；开始 4；预计结束 5；剩余分钟 11；错误 13（1 一般错误 / 2 被中断）。定义里还有：上个周期完成 2、测量时间 3、上个周期有效 8 | 不发 AQI（9）和 PM2.5（10），实测也没发过 2、3、8。没有字段 12。从没运行过时数据为空；运行过一次以后，一直返回最后一个周期。用指令停止后错误为空（实测一次）；车端提前结束时错误为 2，并一直留在最后一个周期里。官方 App 只在状态时间后 30 秒内显示「运行中断」，之后显示「未运行」 |
-| `services.vehiclestates.health.HealthService/GetHealth` | 距保养小时 2、天数 3、公里 4；保养提醒 5；制动液 6、冷却液 7、机油 8；四轮胎压警告 9–12；玻璃水 13；灯光警告 14–28 和 30–37（没有 29）；12 V 电池警告 38；四轮胎压 kPa 39–42 | 服务端有这个流，但官方 App 的定义里没有，App 只用下面的一元调用。实测不发胎压 kPa、灯光警告、12 V 电池警告 |
-| `services.vehiclestates.health.HealthService/GetLatestHealth` | 同上 | 一元调用。官方 App 用的是这个 |
+| `services.vehiclestates.health.HealthService/GetHealth` | 距保养小时 2、天数 3、公里 4；保养提醒 5；制动液 6、冷却液 7、机油 8；四轮胎压警告 9–12；玻璃水 13；灯光警告 14–28 和 30–37（没有 29）；12 V 电池警告 38；四轮胎压 kPa 39–42 | 实测车辆不发胎压 kPa、灯光警告、12 V 电池警告。天数不是每天更新。车上报时会推送（实测），集成用这个 |
+| `services.vehiclestates.health.HealthService/GetLatestHealth` | 同上 | 一元调用，旧版官方 App 用；新版改用上面的流 |
 | `services.vehiclestates.battery.BatteryService/GetBattery` | — | 汽油车为空 |
 | `services.vehiclestates.parkingclimatization.ParkingClimatizationService/GetParkingClimatization` | 驻车空调状态 2 | 实测车辆不支持远程空调 |
-| `dtlinternet.DtlInternetService/StreamLastKnownLocations`（位置主机，请求 `{1: VIN}`） | 经度 2、纬度 3。定义里还有：VIN 1；时间戳 4（uint64，单位未确认）；位置 5 `{1: 经度, 2: 纬度, 3: 时间}` | 坐标是 GCJ-02，集成里转换成 WGS84 |
+| `dtlinternet.DtlInternetService/StreamLastParkedLocations`（位置主机，请求 `{1: VIN}`） | VIN 1；位置 2 `{1: 经度, 2: 纬度, 3: 时间}` | 最近一次停车的位置，和行车日志里最后一段行程的终点一致（实测）。新版官方 App 用这个，集成也用这个。坐标是 GCJ-02，集成里转换成 WGS-84 |
+| `dtlinternet.DtlInternetService/StreamLastKnownLocations`（位置主机，请求 `{1: VIN}`） | 经度 2、纬度 3。定义里还有：VIN 1；时间戳 4（uint64，单位未确认）；位置 5 `{1: 经度, 2: 纬度, 3: 时间}` | 旧版官方 App 用。坐标是 GCJ-02 |
 | `voc_subscriptions.VocSubscriptions/GetPremiumSubscription`（请求 `{1: VIN}`） | 订阅类型、起止日期 | 一元调用 |
 | `car_preferences.CarPreferences/GetPreferences`（请求 `{1: VIN}`） | `{1: {1: 车辆昵称}}` | 一元调用。昵称是用户在 App 里给车起的名字，集成用它做设备名。`UpdatePreferences` 改昵称（`{1: VIN, 2: {1: 昵称}}`），集成不用 |
 
@@ -128,10 +129,10 @@
 |---|---|---|
 | `Lock` | 2：上锁方式（0 普通 / 1 降低防护等级） | 回包字段 2 是上锁错误（1 有车门开着），官方 App 不用这个字段。失败的情况见下文「上锁失败」 |
 | `Unlock` | 2：解锁方式（0 默认 / 1 只开尾门） | 回包字段 2 是「准备解锁」的截止时间（毫秒时间戳），见下文 |
-| `HonkFlash` | 2：0 鸣笛加闪灯 / 1 只鸣笛 / 2 只闪灯 | |
-| `WindowControl` | 2：1 全开 / 2 全关 | |
-| `TailgateControl` | 2：1 打开 / 2 关闭 | |
-| `EngineStart` | 2：启动（bool）；3：运行分钟数（uint32） | 停止发动机是不是发 `start: false`，还没确认 |
+| `HonkFlash` | 2：0 鸣笛加闪灯 / 1 只鸣笛 / 2 只闪灯 | 官方 App 只用 0 和 2 |
+| `WindowControl` | 2：1 全开 / 2 全关 | 官方 App 里有车窗开着时只能全关，都关着时只能全开 |
+| `TailgateControl` | 2：1 打开 / 2 关闭 | 官方 App 只用打开，并提示要手动关闭；尾门已经打开时不给这个操作 |
+| `EngineStart` | 2：启动（bool）；3：运行分钟数（uint32） | 停止发动机也用这个方法：`start: false`，不带分钟数。官方 App 可选 1–15 分钟，默认 8 分钟 |
 | `UpdateStatus` | 无 | 让车立刻上报一次状态 |
 | `PreCleaning` | 2：true 启动 / false 停止 | |
 | `ClimatizationStart` | 2：启动；3：车内温度（float，摄氏度）；4–7：右前、左前、右后、左后座椅加热；8：方向盘加热 | 加热档位 1 关、2–4 一到三档。实测车辆返回 gRPC 9「Remote climate start is not supported by car」 |
@@ -167,6 +168,23 @@
 | 空气净化停止 | 1.7–4.2 s | 5.0–6.1 s | 7.8–9.5 s |
 | 解锁（准备解锁） | 没有 DELIVERED | 2.0 s | 2.0–2.2 s |
 
+### 远程启动失败
+
+`EngineStart` 的回包没有说明失败原因的字段，只有上面的通用状态。原因在 `GetEngineRemoteStart` 流的错误字段里：
+
+| 值 | 原因 | 值 | 原因 |
+|---|---|---|---|
+| 1 | 已经连续远程启动两次，要先用钥匙启动一次 | 9 | 油量过低 |
+| 2 | 车没锁 | 10 | 蓄电池电量过低 |
+| 3 | 钥匙在车内 | 11 | 蓄电池电量和油量过低 |
+| 4 | 车门开着 | 12 | 充电线已连接 |
+| 5 | 引擎盖开着 | 13 | 发动机冷却故障 |
+| 6 | 不在 P 挡 | 14 | 电池冷却故障 |
+| 7 | 车内有人 | 15 | 需要保养或维修 |
+| 8 | 踏板被踩下 | 16 | 其他 |
+
+官方 App 在指令有了最终状态（成功或失败）之后才看这个字段，执行期间收到的状态不处理。
+
 ### 解锁和「准备解锁」
 
 有些车远程解锁后不会马上开锁，而是进入「准备解锁」：
@@ -190,6 +208,22 @@
   - 换成官方 App，也只会提示「您的Volvo不能锁定。」。
 - 集成的提示：INVOCATION_SPECIFIC_ERROR 是「无法上锁：有车门开着」；上锁时的 UNKNOWN_CAR_ERROR 是「车没能上锁」，并提醒关好车门、尾门和引擎盖再试。其他失败用通用的原因（例如「车辆离线」）。
 
+## 能力表（REST）
+
+```
+GET https://cepmobtoken.prod.c3.volvocars.com.cn/car-information/car
+Authorization: Bearer <token>
+```
+
+返回一个列表，账号下每辆车一项，用 `vin` 区分。官方 App 靠它决定显示哪些功能：
+
+- 约 120 个 `supports…`、`reports…` 开头的布尔值，例如 `supportsAirPurification`、`supportsRemoteWindowControl`、`supportsRemoteTrunkControl`、`supportsEngineRemoteStart`、`supportsDrivingJournal`、`reportsAvgSpeed`。
+- `supportsDirectUnlock`：为 false 的车，远程解锁后进入「准备解锁」（在一辆车上核对过）。
+- 一些数值，例如 `unlockDurationSeconds`（准备解锁的时长）、`fuelTankVolume`、`airPurificationFixedRuntimeMinutes`。
+- 响应带 `ETag`，可以用 `If-None-Match` 查询有没有变化。
+
+令牌无效时回 HTTP 401（行车日志也一样）。
+
 ## 行车日志（REST）
 
 ```
@@ -205,6 +239,10 @@ Authorization: Bearer <token>
                          startOdometer / endOdometer（米）, startTime / endTime（毫秒）,
                          startPosition / endPosition {lat, lon, city, region, streetAddress, …}}]}]}
 ```
+
+- 请求头带 `vin`。
+- 行程从新到旧排列，`quantity` 取最近的几段。几十米的短距离移动可能不记成行程。`tripDetails` 的第一项是整段行程；用户在 App 里合并过的行程，后面还有合并前的各段，不能把所有项加起来。官方 App 的时长取各段之和，不含中间停车的时间。
+- 官方 App 用 `startDate`、`stopDate`（例如 `2026-01-01T00:00:00Z`）加 `quantity=0` 取一段时间内的全部行程。
 
 App 运行时从云端配置的 `c3Lbs.url` 取这个地址。但云端配置按来源 IP 返回区域，不可靠，所以集成里直接写死国内位置主机。
 

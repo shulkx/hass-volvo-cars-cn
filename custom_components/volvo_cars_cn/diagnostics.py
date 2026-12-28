@@ -40,6 +40,7 @@ async def async_get_config_entry_diagnostics(
                 "series_name": vehicle.series_name,
                 "model_name": vehicle.model_name,
                 "model_year": vehicle.model_year,
+                "capabilities": coordinator.capabilities.supported,
                 "unsupported": sorted(coordinator.unsupported),
                 "last_command": (
                     None
@@ -54,6 +55,15 @@ async def async_get_config_entry_diagnostics(
                 "streams": {
                     str(source): {**asdict(stream.stats), "state": str(stream.stats.state)}
                     for source, stream in coordinator.streams.items()
+                },
+                "driving_journal": {
+                    "last_update_success": coordinator.trips.last_update_success,
+                    "has_read": coordinator.trips.has_read,
+                    # Close to the odometer if this really is the last trip
+                    "end_odometer_meters": (
+                        None if (trip := coordinator.trips.data) is None
+                        else trip.end_odometer_meters
+                    ),
                 },
                 "state": async_redact_data(
                     {

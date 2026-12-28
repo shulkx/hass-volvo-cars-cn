@@ -205,29 +205,34 @@ class VehicleCommands:
 
     async def _invoke(self, method: Method, request: Message, **kwargs) -> CommandResult:
         sent_at = time.time()
-        try:
-            result = await async_invoke(self._client, method, request, self._vin, **kwargs)
-        except CommandError as err:
-            response = err.response
+        statuses: list[str] = []
+
+        def record(outcome: str, response: Message | None = None) -> None:
             self.last_command = CommandRecord(
                 method.name,
                 sent_at,
-                err.translation_key,
-                () if err.status is None else (_status_name(err.status),),
+                outcome,
+                tuple(statuses),
                 "" if response is None else _invocation_response(response).message,
+                getattr(response, "ready_to_unlock_until", 0) or None,
             )
+
+        try:
+            result = await async_invoke(
+                self._client,
+                method,
+                request,
+                self._vin,
+                on_status=lambda status: statuses.append(_status_name(status)),
+                **kwargs,
+            )
+        except CommandError as err:
+            record(err.translation_key, err.response)
             raise
         except VolvoError as err:
-            self.last_command = CommandRecord(method.name, sent_at, type(err).__name__, (), "")
+            record(type(err).__name__)
             raise
-        self.last_command = CommandRecord(
-            method.name,
-            sent_at,
-            "SUCCESS",
-            tuple(_status_name(status) for status in result.statuses),
-            result.message,
-            getattr(result.response, "ready_to_unlock_until", 0) or None,
-        )
+        record("SUCCESS", result.response)
         return result
 
     async def async_lock(self, *, reduced_guard: bool = False, **kwargs) -> CommandResult:
@@ -260,7 +265,11 @@ class VehicleCommands:
         return await self._invoke(Invocation.HONK_FLASH, request, **kwargs)
 
     async def async_engine_start(self, runtime_minutes: int, **kwargs) -> CommandResult:
-        """Start the engine remotely for the given minutes."""
+        """Start the engine remotely for the given minutes (the app offers 1 to 15).
+
+        Why the car did not start is in the error field of its remote start
+        state, not in the answer to the command.
+        """
         request = invocation_pb2.EngineStartRequest(
             request=self._base(), start=True, runtime_minutes=runtime_minutes
         )
@@ -282,13 +291,13 @@ class VehicleCommands:
         return await self._invoke(Invocation.UPDATE_STATUS, request, **kwargs)
 
     async def async_windows(self, open_all: bool, **kwargs) -> CommandResult:
-        """Open or close all windows."""
+        """Open or close all windows; the command cannot pick single ones."""
         control = invocation_pb2.OPEN_ALL if open_all else invocation_pb2.CLOSE_ALL
         request = invocation_pb2.WindowControlRequest(request=self._base(), windows_control=control)
         return await self._invoke(Invocation.WINDOW_CONTROL, request, **kwargs)
 
     async def async_tailgate(self, open_tailgate: bool, **kwargs) -> CommandResult:
-        """Open or close the tailgate."""
+        """Open or close the tailgate. The official app only opens it."""
         control = (
             invocation_pb2.OPEN_TAILGATE if open_tailgate else invocation_pb2.CLOSE_TAILGATE
         )

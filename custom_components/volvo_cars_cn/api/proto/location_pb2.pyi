@@ -16,21 +16,15 @@ class Location(_message.Message):
     timestamp: _timestamp_pb2.Timestamp
     def __init__(self, longitude: _Optional[float] = ..., latitude: _Optional[float] = ..., timestamp: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
-class LastKnownLocation(_message.Message):
-    __slots__ = ("vin", "longitude", "latitude", "timestamp", "location")
+class LastParkedLocation(_message.Message):
+    __slots__ = ("vin", "location")
     VIN_FIELD_NUMBER: _ClassVar[int]
-    LONGITUDE_FIELD_NUMBER: _ClassVar[int]
-    LATITUDE_FIELD_NUMBER: _ClassVar[int]
-    TIMESTAMP_FIELD_NUMBER: _ClassVar[int]
     LOCATION_FIELD_NUMBER: _ClassVar[int]
     vin: str
-    longitude: float
-    latitude: float
-    timestamp: int
     location: Location
-    def __init__(self, vin: _Optional[str] = ..., longitude: _Optional[float] = ..., latitude: _Optional[float] = ..., timestamp: _Optional[int] = ..., location: _Optional[_Union[Location, _Mapping]] = ...) -> None: ...
+    def __init__(self, vin: _Optional[str] = ..., location: _Optional[_Union[Location, _Mapping]] = ...) -> None: ...
 
-class LastKnownLocationRequest(_message.Message):
+class LastParkedLocationRequest(_message.Message):
     __slots__ = ("vin",)
     VIN_FIELD_NUMBER: _ClassVar[int]
     vin: str

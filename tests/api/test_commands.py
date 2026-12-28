@@ -21,8 +21,10 @@ from custom_components.volvo_cars_cn.api.errors import (
     CommandError,
     CommandTimeoutError,
     NotSupportedError,
+    engine_start_error_key,
 )
 from custom_components.volvo_cars_cn.api.proto import invocation_pb2 as inv
+from custom_components.volvo_cars_cn.api.proto.engine_remote_start_pb2 import EngineRemoteStart
 from custom_components.volvo_cars_cn.api.services import Invocation
 
 from .fakes import HANG, TEST_VIN, FakeCall, FakeClient, rpc_error
@@ -154,7 +156,7 @@ async def test_last_command_records_failures() -> None:
     record = commands.last_command
     assert (record.outcome, record.statuses, record.message) == (
         "car_offline",
-        ("CAR_OFFLINE",),
+        ("SENT", "CAR_OFFLINE"),
         "offline",
     )
     assert record.ready_to_unlock_until is None
@@ -366,7 +368,7 @@ async def test_command_requests(action, method, check) -> None:
 
 
 async def test_command_requests_with_arguments() -> None:
-    commands = VehicleCommands(FakeClient([FakeCall([status(S.SUCCESS)]) for _ in range(5)]), TEST_VIN)
+    commands = VehicleCommands(FakeClient([FakeCall([status(S.SUCCESS)]) for _ in range(6)]), TEST_VIN)
     client = commands._client
 
     await commands.async_pre_cleaning(True)
@@ -374,6 +376,7 @@ async def test_command_requests_with_arguments() -> None:
     await commands.async_windows(False)
     await commands.async_tailgate(True)
     await commands.async_lock(reduced_guard=True)
+    await commands.async_honk_flash(inv.FLASH)
 
     requests = [request for _, request, _ in client.opened]
     assert requests[0].start is True
@@ -381,8 +384,18 @@ async def test_command_requests_with_arguments() -> None:
     assert requests[2].windows_control == inv.CLOSE_ALL
     assert requests[3].tailgate_control == inv.OPEN_TAILGATE
     assert requests[4].lock_type == inv.LOCK_REDUCED_GUARD
+    assert requests[5].honk_flash_type == inv.FLASH
 
 
 def test_status_name_without_status() -> None:
     assert CommandError("no status").status_name is None
     assert CommandError("odd", status=99).status_name == "99"
+
+
+def test_every_engine_start_error_has_a_reason() -> None:
+    """Each error of the car has its own key; 0 is no error."""
+    errors = EngineRemoteStart.ErrorType.values()
+    keys = [engine_start_error_key(error) for error in errors]
+    assert keys[0] is None
+    assert len(set(keys)) == len(errors)
+    assert engine_start_error_key(99) == "other"

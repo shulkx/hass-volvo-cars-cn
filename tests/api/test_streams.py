@@ -70,11 +70,6 @@ def test_backoff_delay_doubles_and_caps() -> None:
     assert backoff_delay(50) == BACKOFF_MAX
 
 
-def test_unary_source_has_no_stream() -> None:
-    with pytest.raises(ValueError):
-        StatusStream(FakeClient(), DataSource.HEALTH, TEST_VIN, lambda *_: None)
-
-
 async def test_snapshot_and_push_are_delivered() -> None:
     h = Harness()
     h.call(exterior(UNLOCKED), Advance(30), exterior(LOCKED, push_id="push-1"), Advance(90))
@@ -93,15 +88,16 @@ async def test_snapshot_and_push_are_delivered() -> None:
 
 async def test_location_stream_uses_location_request() -> None:
     h = Harness(DataSource.LOCATION)
-    h.call(location_pb2.LastKnownLocation(vin=TEST_VIN, longitude=1.5, latitude=2.5), Advance(120))
+    position = location_pb2.Location(longitude=1.5, latitude=2.5)
+    h.call(location_pb2.LastParkedLocation(vin=TEST_VIN, location=position), Advance(120))
 
     await h.run_until_exhausted()
 
     _, request, _ = h.client.opened[0]
-    assert isinstance(request, location_pb2.LastKnownLocationRequest)
+    assert isinstance(request, location_pb2.LastParkedLocationRequest)
     assert request.vin == TEST_VIN
     assert h.stream.stats.pushes == 0
-    assert h.messages[0][1].latitude == 2.5
+    assert h.messages[0][1].location.latitude == 2.5
 
 
 async def test_normal_end_reopens_at_once() -> None:

@@ -1,7 +1,31 @@
 {
   "entity": {
+    "binary_sensor": {
+      "alarm": { "default": "mdi:shield-car", "state": { "on": "mdi:alarm-light" } },
+      "brake_fluid_level_warning": { "default": "mdi:car-brake-fluid-level" },
+      "engine_coolant_level_warning": { "default": "mdi:car-coolant-level" },
+      "exterior_light_warning": { "default": "mdi:car-light-high" },
+      "front_left_tyre_pressure_warning": { "default": "mdi:car-tire-alert" },
+      "front_right_tyre_pressure_warning": { "default": "mdi:car-tire-alert" },
+      "hood": { "default": "mdi:car" },
+      "low_voltage_battery_warning": { "default": "mdi:car-battery" },
+      "oil_level_warning": { "default": "mdi:oil-level" },
+      "rear_left_tyre_pressure_warning": { "default": "mdi:car-tire-alert" },
+      "rear_right_tyre_pressure_warning": { "default": "mdi:car-tire-alert" },
+      "tailgate": { "default": "mdi:car-back" },
+      "washer_fluid_level_warning": { "default": "mdi:wiper-wash" }
+    },
     "button": {
+      "flash": { "default": "mdi:car-light-high" },
+      "honk_flash": { "default": "mdi:bullhorn" },
+      "open_tailgate": { "default": "mdi:car-back" },
       "refresh": { "default": "mdi:car-connected" }
+    },
+    "device_tracker": {
+      "location": { "default": "mdi:car" }
+    },
+    "number": {
+      "engine_remote_start_duration": { "default": "mdi:timer-cog-outline" }
     },
     "sensor": {
       "fuel_amount": { "default": "mdi:gas-station" },
@@ -15,12 +39,48 @@
         }
       },
       "pre_cleaning_end_time": { "default": "mdi:timer-outline" },
-      "ready_to_unlock_until": { "default": "mdi:lock-clock" }
+      "engine_remote_start_status": {
+        "default": "mdi:alert-circle-outline",
+        "state": {
+          "running": "mdi:engine",
+          "starting": "mdi:engine",
+          "stopping": "mdi:engine-off",
+          "off": "mdi:engine-off"
+        }
+      },
+      "engine_remote_start_end_time": { "default": "mdi:timer-outline" },
+      "ready_to_unlock_until": { "default": "mdi:lock-clock" },
+      "average_fuel_consumption": { "default": "mdi:gas-station" },
+      "average_fuel_consumption_automatic": { "default": "mdi:gas-station" },
+      "odometer": { "default": "mdi:counter" },
+      "trip_meter_manual": { "default": "mdi:map-marker-path" },
+      "trip_meter_automatic": { "default": "mdi:map-marker-path" },
+      "connection": {
+        "default": "mdi:cloud-off-outline",
+        "state": { "online": "mdi:cloud-check-outline" }
+      },
+      "usage_mode": { "default": "mdi:car-key" },
+      "service_status": {
+        "default": "mdi:car-wrench",
+        "state": { "due": "mdi:alert-circle-outline", "overdue": "mdi:alert-circle" }
+      },
+      "days_to_service": { "default": "mdi:calendar-clock" },
+      "distance_to_service": { "default": "mdi:car-wrench" },
+      "engine_hours_to_service": { "default": "mdi:engine-outline" },
+      "last_trip_distance": { "default": "mdi:map-marker-path" },
+      "last_trip_duration": { "default": "mdi:timer-outline" },
+      "last_trip_end_time": { "default": "mdi:flag-checkered" },
+      "last_trip_fuel_consumption": { "default": "mdi:gas-station" },
+      "last_trip_average_fuel_consumption": { "default": "mdi:gas-station" }
     },
     "switch": {
       "pre_cleaning": {
         "default": "mdi:air-purifier",
         "state": { "off": "mdi:air-purifier-off" }
+      },
+      "engine_remote_start": {
+        "default": "mdi:engine",
+        "state": { "off": "mdi:engine-off" }
       }
     }
   }

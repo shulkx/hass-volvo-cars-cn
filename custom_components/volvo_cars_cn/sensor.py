@@ -1,4 +1,4 @@
-"""Fuel amount and range; air purification status and end time; unlock deadline."""
+"""Values the car reports, its last trip, and the ready-to-unlock deadline."""
 
 from __future__ import annotations
 
@@ -8,20 +8,45 @@ from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
+    DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfLength, UnitOfVolume
+from homeassistant.const import (
+    EntityCategory,
+    UnitOfLength,
+    UnitOfPressure,
+    UnitOfSpeed,
+    UnitOfTime,
+    UnitOfVolume,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import VolvoConfigEntry
-from .api.proto import pre_cleaning_pb2, timestamp_pb2
+from .api.capabilities import Capability
+from .api.errors import ENGINE_START_ERROR_KEYS, engine_start_error_key
+from .api.proto import (
+    availability_pb2,
+    engine_remote_start_pb2,
+    health_pb2,
+    pre_cleaning_pb2,
+    timestamp_pb2,
+)
 from .api.services import DataSource
-from .entity import VolvoEntity, VolvoEntityDescription
+from .api.trips import Trip
+from .coordinator import VolvoTripCoordinator, VolvoVehicleCoordinator
+from .entity import (
+    VolvoEntity,
+    VolvoEntityDescription,
+    async_add_vehicle_entities,
+    vehicle_device_info,
+    vehicle_unique_id,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -30,6 +55,59 @@ RunningStatus = PreCleaning.RunningStatus
 ErrorType = PreCleaning.ErrorType
 
 PRE_CLEANING_STATES = ["running", "starting", "off", "interrupted", "error"]
+
+EngineRemoteStart = engine_remote_start_pb2.EngineRemoteStart
+EngineStatus = EngineRemoteStart.RunningStatus
+
+ENGINE_ACTIVE_STATES = {
+    EngineStatus.RUNNING_STATUS_RUNNING: "running",
+    EngineStatus.RUNNING_STATUS_STARTING: "starting",
+    EngineStatus.RUNNING_STATUS_STOPPING: "stopping",
+}
+
+Availability = availability_pb2.Availability
+Reason = Availability.UnavailableReason
+UsageMode = Availability.UsageMode
+
+# Why the car cannot be reached. Without a reason it is just offline.
+UNAVAILABLE_REASONS = {
+    Reason.UNAVAILABLE_REASON_POWER_SAVING_MODE: "power_saving",
+    Reason.UNAVAILABLE_REASON_CAR_IN_USE: "in_use",
+    Reason.UNAVAILABLE_REASON_OTA_INSTALLATION_IN_PROGRESS: "updating",
+    Reason.UNAVAILABLE_REASON_STOLEN_VEHICLE_TRACKING_IN_PROGRESS: "stolen_vehicle_tracking",
+    Reason.UNAVAILABLE_REASON_SERVICE_MODE_ACTIVE: "service_mode",
+}
+CONNECTION_STATES = ["online", "offline", *UNAVAILABLE_REASONS.values()]
+
+USAGE_MODES = {
+    UsageMode.USAGE_MODE_ABANDONED: "abandoned",
+    UsageMode.USAGE_MODE_INACTIVE: "inactive",
+    UsageMode.USAGE_MODE_CONVENIENCE: "convenience",
+    UsageMode.USAGE_MODE_ACTIVE: "active",
+    UsageMode.USAGE_MODE_DRIVING: "driving",
+    UsageMode.USAGE_MODE_ENGINE_ON: "engine_on",
+    UsageMode.USAGE_MODE_ENGINE_OFF: "engine_off",
+}
+
+Health = health_pb2.Health
+ServiceWarning = Health.ServiceWarning
+
+# Service can be due by date, engine hours or distance; the state only says how
+# urgent it is.
+SERVICE_STATES = {
+    ServiceWarning.SERVICE_WARNING_NO_WARNING: "ok",
+    ServiceWarning.SERVICE_WARNING_REGULAR_MAINTENANCE_ALMOST_TIME_FOR_SERVICE: "due_soon",
+    ServiceWarning.SERVICE_WARNING_ENGINE_HOURS_ALMOST_TIME_FOR_SERVICE: "due_soon",
+    ServiceWarning.SERVICE_WARNING_DISTANCE_DRIVEN_ALMOST_TIME_FOR_SERVICE: "due_soon",
+    ServiceWarning.SERVICE_WARNING_REGULAR_MAINTENANCE_TIME_FOR_SERVICE: "due",
+    ServiceWarning.SERVICE_WARNING_ENGINE_HOURS_TIME_FOR_SERVICE: "due",
+    ServiceWarning.SERVICE_WARNING_DISTANCE_DRIVEN_TIME_FOR_SERVICE: "due",
+    ServiceWarning.SERVICE_WARNING_REGULAR_MAINTENANCE_OVERDUE_FOR_SERVICE: "overdue",
+    ServiceWarning.SERVICE_WARNING_ENGINE_HOURS_OVERDUE_FOR_SERVICE: "overdue",
+    ServiceWarning.SERVICE_WARNING_DISTANCE_DRIVEN_OVERDUE_FOR_SERVICE: "overdue",
+}
+
+LITERS_PER_100_KM = "L/100 km"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -43,7 +121,10 @@ class VolvoSensorEntityDescription(VolvoEntityDescription, SensorEntityDescripti
 
 
 def end_time_description(
-    key: str, source: DataSource, is_active: Callable[[Any], bool]
+    key: str,
+    source: DataSource,
+    is_active: Callable[[Any], bool],
+    capabilities: tuple[Capability, ...] = (),
 ) -> VolvoSensorEntityDescription:
     """Describe the end time sensor of a function that runs for a set time.
 
@@ -63,6 +144,7 @@ def end_time_description(
         key=f"{key}_end_time",
         translation_key=f"{key}_end_time",
         source=source,
+        capabilities=capabilities,
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=value,
     )
@@ -99,22 +181,93 @@ def _pre_cleaning_active(state: PreCleaning) -> bool:
     )
 
 
+def _engine_remote_start_status(state: EngineRemoteStart) -> str:
+    """Running, starting, stopping, off, or why the last start failed.
+
+    Like an interrupted air purification, a failure stays until the car
+    reports the next start. (The official app shows it for five minutes.)
+    """
+    if (active := ENGINE_ACTIVE_STATES.get(state.running_status)) is not None:
+        return active
+    return engine_start_error_key(state.error) or "off"
+
+
+def _connection_state(availability: Availability) -> str | None:
+    status = availability.availability_status
+    if status == Availability.AvailabilityStatus.AVAILABILITY_STATUS_AVAILABLE:
+        return "online"
+    if status == Availability.AvailabilityStatus.AVAILABILITY_STATUS_UNAVAILABLE:
+        return UNAVAILABLE_REASONS.get(availability.unavailable_reason, "offline")
+    return None
+
+
+def _number(
+    key: str, source: DataSource, field: str | None = None, **kwargs: Any
+) -> VolvoSensorEntityDescription:
+    """Describe a number the car reports.
+
+    A missing number and 0 look the same on the wire, so 0 counts as a value
+    as long as the car reported anything for this source. Some numbers are
+    sent in single precision; rounding hides the digits that adds.
+    """
+    name = field or key
+    return VolvoSensorEntityDescription(
+        key=key,
+        translation_key=key,
+        source=source,
+        value_fn=lambda state: round(getattr(state, name), 2) if state.ListFields() else None,
+        **kwargs,
+    )
+
+
+def _reported(field: str) -> Callable[[Any], bool]:
+    """For numbers only some cars report: true once the number is not 0."""
+    return lambda state: bool(getattr(state, field))
+
+
+def _until_service(field: str) -> Callable[[Any], StateType]:
+    """Time or distance left until service; 0 only counts once service is due."""
+
+    def value(health: Health) -> StateType:
+        left = getattr(health, field)
+        due = SERVICE_STATES.get(health.service_warning) in ("due", "overdue")
+        return left if left or due else None
+
+    return value
+
+
+def _tyre_pressure(wheel: str) -> VolvoSensorEntityDescription:
+    key = f"{wheel}_tyre_pressure"
+    return VolvoSensorEntityDescription(
+        key=key,
+        translation_key=key,
+        source=DataSource.HEALTH,
+        reported_fn=_reported(f"{key}_kpa"),
+        # 0 is a missing value, not an empty tyre
+        value_fn=lambda health: round(getattr(health, f"{key}_kpa"), 2) or None,
+        device_class=SensorDeviceClass.PRESSURE,
+        native_unit_of_measurement=UnitOfPressure.KPA,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+    )
+
+
 SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
-    VolvoSensorEntityDescription(
-        key="fuel_amount",
-        translation_key="fuel_amount",
-        source=DataSource.FUEL,
+    # Empty fuel data is unknown, not 0 L
+    _number(
+        "fuel_amount",
+        DataSource.FUEL,
+        "fuel_amount_liters",
         device_class=SensorDeviceClass.VOLUME_STORAGE,
         native_unit_of_measurement=UnitOfVolume.LITERS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
-        # Empty fuel data is unknown, not 0 L
-        value_fn=lambda fuel: fuel.fuel_amount_liters if fuel.ListFields() else None,
     ),
     VolvoSensorEntityDescription(
         key="distance_to_empty",
         translation_key="distance_to_empty",
         source=DataSource.FUEL,
+        capabilities=(Capability.FUEL_RANGE,),
         device_class=SensorDeviceClass.DISTANCE,
         native_unit_of_measurement=UnitOfLength.KILOMETERS,
         state_class=SensorStateClass.MEASUREMENT,
@@ -125,11 +278,210 @@ SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
         key="pre_cleaning_status",
         translation_key="pre_cleaning_status",
         source=DataSource.PRE_CLEANING,
+        capabilities=(Capability.AIR_PURIFICATION,),
         device_class=SensorDeviceClass.ENUM,
         options=PRE_CLEANING_STATES,
         value_fn=_pre_cleaning_status,
     ),
-    end_time_description("pre_cleaning", DataSource.PRE_CLEANING, _pre_cleaning_active),
+    end_time_description(
+        "pre_cleaning",
+        DataSource.PRE_CLEANING,
+        _pre_cleaning_active,
+        (Capability.AIR_PURIFICATION,),
+    ),
+    VolvoSensorEntityDescription(
+        key="engine_remote_start_status",
+        translation_key="engine_remote_start_status",
+        source=DataSource.ENGINE_REMOTE_START,
+        capabilities=(Capability.ENGINE_REMOTE_START,),
+        device_class=SensorDeviceClass.ENUM,
+        options=[*ENGINE_ACTIVE_STATES.values(), "off", *ENGINE_START_ERROR_KEYS.values()],
+        value_fn=_engine_remote_start_status,
+    ),
+    end_time_description(
+        "engine_remote_start",
+        DataSource.ENGINE_REMOTE_START,
+        lambda state: state.running_status == EngineStatus.RUNNING_STATUS_RUNNING,
+        (Capability.ENGINE_REMOTE_START,),
+    ),
+    _number(
+        "average_fuel_consumption",
+        DataSource.FUEL,
+        "average_fuel_consumption_liters_per_100_km",
+        capabilities=(Capability.AVERAGE_FUEL_CONSUMPTION,),
+        native_unit_of_measurement=LITERS_PER_100_KM,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+    ),
+    _number(
+        "average_fuel_consumption_automatic",
+        DataSource.FUEL,
+        "average_fuel_consumption_liters_per_100_km_automatic",
+        reported_fn=_reported("average_fuel_consumption_liters_per_100_km_automatic"),
+        native_unit_of_measurement=LITERS_PER_100_KM,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+    ),
+    VolvoSensorEntityDescription(
+        key="odometer",
+        translation_key="odometer",
+        source=DataSource.ODOMETER,
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=0,
+        # A 0 would count as a reset in the statistics
+        value_fn=lambda odometer: (odometer.odometer_meters / 1000) or None,
+    ),
+    _number(
+        "trip_meter_manual",
+        DataSource.ODOMETER,
+        "trip_meter_manual_km",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+    ),
+    _number(
+        "trip_meter_automatic",
+        DataSource.ODOMETER,
+        "trip_meter_automatic_km",
+        reported_fn=_reported("trip_meter_automatic_km"),
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+    ),
+    _number(
+        "average_speed",
+        DataSource.ODOMETER,
+        "average_speed_km_per_hour",
+        capabilities=(Capability.AVERAGE_SPEED,),
+        device_class=SensorDeviceClass.SPEED,
+        native_unit_of_measurement=UnitOfSpeed.KILOMETERS_PER_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    _number(
+        "average_speed_automatic",
+        DataSource.ODOMETER,
+        "average_speed_km_per_hour_automatic",
+        reported_fn=_reported("average_speed_km_per_hour_automatic"),
+        device_class=SensorDeviceClass.SPEED,
+        native_unit_of_measurement=UnitOfSpeed.KILOMETERS_PER_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    VolvoSensorEntityDescription(
+        key="connection",
+        translation_key="connection",
+        source=DataSource.AVAILABILITY,
+        device_class=SensorDeviceClass.ENUM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        options=CONNECTION_STATES,
+        value_fn=_connection_state,
+    ),
+    VolvoSensorEntityDescription(
+        key="usage_mode",
+        translation_key="usage_mode",
+        source=DataSource.AVAILABILITY,
+        device_class=SensorDeviceClass.ENUM,
+        options=list(USAGE_MODES.values()),
+        value_fn=lambda availability: USAGE_MODES.get(availability.usage_mode),
+    ),
+    VolvoSensorEntityDescription(
+        key="service_status",
+        translation_key="service_status",
+        source=DataSource.HEALTH,
+        device_class=SensorDeviceClass.ENUM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        options=list(dict.fromkeys(SERVICE_STATES.values())),
+        value_fn=lambda health: SERVICE_STATES.get(health.service_warning),
+    ),
+    VolvoSensorEntityDescription(
+        key="days_to_service",
+        translation_key="days_to_service",
+        source=DataSource.HEALTH,
+        value_fn=_until_service("days_to_service"),
+        device_class=SensorDeviceClass.DURATION,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+    ),
+    VolvoSensorEntityDescription(
+        key="distance_to_service",
+        translation_key="distance_to_service",
+        source=DataSource.HEALTH,
+        value_fn=_until_service("distance_to_service_km"),
+        device_class=SensorDeviceClass.DISTANCE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        suggested_display_precision=0,
+    ),
+    VolvoSensorEntityDescription(
+        key="engine_hours_to_service",
+        translation_key="engine_hours_to_service",
+        source=DataSource.HEALTH,
+        value_fn=_until_service("engine_hours_to_service"),
+        device_class=SensorDeviceClass.DURATION,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+    ),
+    _tyre_pressure("front_left"),
+    _tyre_pressure("front_right"),
+    _tyre_pressure("rear_left"),
+    _tyre_pressure("rear_right"),
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class VolvoTripSensorEntityDescription(VolvoEntityDescription, SensorEntityDescription):
+    """Describes a value of the last trip in the driving journal."""
+
+    capabilities: tuple[Capability, ...] = (Capability.DRIVING_JOURNAL,)
+    value_fn: Callable[[Trip], StateType | datetime]
+
+
+TRIP_SENSORS: tuple[VolvoTripSensorEntityDescription, ...] = (
+    VolvoTripSensorEntityDescription(
+        key="last_trip_distance",
+        translation_key="last_trip_distance",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        suggested_display_precision=1,
+        value_fn=lambda trip: trip.distance_meters / 1000,
+    ),
+    VolvoTripSensorEntityDescription(
+        key="last_trip_duration",
+        translation_key="last_trip_duration",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        suggested_display_precision=0,
+        value_fn=lambda trip: round(trip.duration.total_seconds() / 60, 1),
+    ),
+    VolvoTripSensorEntityDescription(
+        key="last_trip_end_time",
+        translation_key="last_trip_end_time",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda trip: trip.ended_at,
+    ),
+    VolvoTripSensorEntityDescription(
+        key="last_trip_fuel_consumption",
+        translation_key="last_trip_fuel_consumption",
+        capabilities=(Capability.DRIVING_JOURNAL, Capability.TRIP_FUEL_CONSUMPTION),
+        device_class=SensorDeviceClass.VOLUME,
+        native_unit_of_measurement=UnitOfVolume.LITERS,
+        suggested_display_precision=2,
+        value_fn=lambda trip: round(trip.fuel_consumption_liters, 2),
+    ),
+    VolvoTripSensorEntityDescription(
+        key="last_trip_average_fuel_consumption",
+        translation_key="last_trip_average_fuel_consumption",
+        capabilities=(Capability.DRIVING_JOURNAL, Capability.TRIP_FUEL_CONSUMPTION),
+        native_unit_of_measurement=LITERS_PER_100_KM,
+        suggested_display_precision=1,
+        value_fn=lambda trip: (
+            None if (average := trip.average_fuel_consumption) is None else round(average, 1)
+        ),
+    ),
 )
 
 
@@ -144,6 +496,7 @@ READY_TO_UNLOCK_DESCRIPTION = VolvoReadyToUnlockSensorEntityDescription(
     key="ready_to_unlock_until",
     translation_key="ready_to_unlock_until",
     source=DataSource.EXTERIOR,
+    not_with=Capability.DIRECT_UNLOCK,
     device_class=SensorDeviceClass.TIMESTAMP,
 )
 
@@ -154,19 +507,19 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up sensors for each car."""
-    coordinators = entry.runtime_data.coordinators.values()
-    async_add_entities(
-        [
-            *(
-                VolvoSensor(coordinator, description)
-                for coordinator in coordinators
-                for description in SENSORS
-            ),
-            *(
-                VolvoReadyToUnlockSensor(coordinator, READY_TO_UNLOCK_DESCRIPTION)
-                for coordinator in coordinators
-            ),
-        ]
+    async_add_vehicle_entities(
+        hass, entry, async_add_entities, SENSOR_DOMAIN, SENSORS, VolvoSensor
+    )
+    async_add_vehicle_entities(
+        hass,
+        entry,
+        async_add_entities,
+        SENSOR_DOMAIN,
+        (READY_TO_UNLOCK_DESCRIPTION,),
+        VolvoReadyToUnlockSensor,
+    )
+    async_add_vehicle_entities(
+        hass, entry, async_add_entities, SENSOR_DOMAIN, TRIP_SENSORS, VolvoTripSensor
     )
 
 
@@ -194,3 +547,31 @@ class VolvoReadyToUnlockSensor(VolvoEntity, SensorEntity):
     def native_value(self) -> datetime | None:
         """The deadline of the current ready-to-unlock window."""
         return self.coordinator.ready_to_unlock_until
+
+
+class VolvoTripSensor(CoordinatorEntity[VolvoTripCoordinator], SensorEntity):
+    """A value of the last trip in the driving journal."""
+
+    _attr_has_entity_name = True
+    entity_description: VolvoTripSensorEntityDescription
+
+    def __init__(
+        self, vehicle: VolvoVehicleCoordinator, description: VolvoTripSensorEntityDescription
+    ) -> None:
+        """Initialize."""
+        super().__init__(vehicle.trips)
+        self.entity_description = description
+        self._attr_unique_id = vehicle_unique_id(vehicle.vehicle, description)
+        self._attr_device_info = vehicle_device_info(vehicle)
+
+    @property
+    def available(self) -> bool:
+        """Available once the driving journal has been read."""
+        return super().available and self.coordinator.has_read
+
+    @property
+    def native_value(self) -> StateType | datetime:
+        """Value of the last trip; unknown while the journal is empty."""
+        if (trip := self.coordinator.data) is None:
+            return None
+        return self.entity_description.value_fn(trip)

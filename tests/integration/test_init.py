@@ -37,9 +37,8 @@ async def test_setup_and_unload(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    streams = [mock_api.get(source) for source in (
-        DataSource.EXTERIOR, DataSource.FUEL, DataSource.PRE_CLEANING
-    )]
+    streams = [mock_api.get(source) for source in DataSource]
+    assert len(mock_api.streams) == len(streams)
     assert all(stream.running for stream in streams)
     device = device_registry.async_get_device_by_identifier((DOMAIN, TEST_VIN), mock_config_entry.entry_id)
     assert device is not None
