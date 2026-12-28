@@ -1,6 +1,6 @@
 # Volvo Cars CN（沃尔沃汽车）
 
-> Home Assistant integration for Volvo Cars China accounts (the 「沃尔沃汽车」 app). It works the way the official app does: live status over server-pushed streams, and commands that wait for the car's final result. **Work in progress: phase 1 (lock, doors and windows, fuel, air purification) is being tested on a real car; the first release, 0.1.0, follows once that is done.**
+> Home Assistant integration for Volvo Cars China accounts (the 「沃尔沃汽车」 app). It works the way the official app does: live status over server-pushed streams, and commands that wait for the car's final result. **Early release: 0.1.x covers the lock, doors and windows, fuel and air purification, and has been tested on one car so far. Remote start, windows, location and more come in 0.2.0.**
 
 国内版「沃尔沃汽车」App 车主用的 Home Assistant 集成，集成域名 `volvo_cars_cn`。
 
@@ -10,7 +10,7 @@
 - **指令可靠**：一直等到车端返回最终结果。执行中显示「正在上锁」这类过渡状态，失败时说清原因。
 - **用好 HA**：自动化、历史统计、HomeKit 这些 App 做不到的事，交给 HA 来补。
 
-> **状态：开发中，还没有发布版本。第 1 阶段（登录、门锁、门窗、油量、空气净化、刷新按钮）正在真车上验收，验收完成后发布 0.1.0。在那之前不建议安装。**
+> **状态：早期版本。0.1.x 支持门锁、门窗状态、油量和续航、空气净化、刷新车辆状态，目前只在一辆车上验证过。远程启动、车窗控制、位置、里程等在 0.2.0 加入。**
 
 ## 安装
 
@@ -103,12 +103,13 @@
 
 - 手机 App 重新登录后，集成要在 HA 里重新认证。重新认证之前，受影响的实体显示为不可用。
 - 在集成里重新登录，手机 App 会掉线。
-- 不要和 hass-volvooncall-cn 同时登录同一个账号。
+- 不要用同一个账号同时登录其他集成，它们也会互相顶号。
 
 其他限制：
 
-- 账号下新绑定的车，要重新加载集成才会出现；解绑的车在重新加载时删除。
+- 账号下新绑定的车，要重新加载集成才会出现；解绑的车在重新加载时删除。账号下一辆车都没有时，集成会保留原来的设备并不断重试，不再需要的话请删除集成。
 - 网络长时间断开时，实体仍显示最后收到的状态，不会变成不可用。
+- 车没有回应时，一条指令最多等 2 分钟。这期间再点会排队，等前一条结束后才发出，所以请先等结果。
 
 ## 遇到问题
 
@@ -134,7 +135,6 @@
 ## 与其他项目的关系
 
 - 本项目是独立实现，不包含其他项目的代码。
-- [hass-volvooncall-cn](https://github.com/idreamshen/hass-volvooncall-cn) 是此前的国内版集成。
 - 与 HA 内置的 `volvo` 集成、[thomasddn/ha-volvo-cars](https://github.com/thomasddn/ha-volvo-cars) 无关。这两个用的是海外版接口，国内账号不能用。
 - 本项目是非官方的，与沃尔沃汽车公司无关。
 

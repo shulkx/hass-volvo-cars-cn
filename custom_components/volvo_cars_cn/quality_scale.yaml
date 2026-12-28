@@ -93,7 +93,8 @@ rules:
   entity-disabled-by-default:
     status: done
     comment: >-
-      Evaluated: no entity so far is noisy or rarely used.
+      Evaluated: no entity so far is noisy. The unlock deadline stays unknown
+      on cars that unlock at once, but owners of the others need it.
   entity-translations: done
   exception-translations: done
   icon-translations: done
@@ -103,7 +104,12 @@ rules:
   repair-issues:
     status: exempt
     comment: The only issue the user can fix is a lost login, handled by reauthentication.
-  stale-devices: done
+  stale-devices:
+    status: todo
+    comment: >-
+      Unbound cars are removed on reload, except the last one: an empty car
+      list may be a glitch, so the device is kept and setup retried. This
+      needs a way to delete a device by hand.
 
   # Platinum
   async-dependency: done
