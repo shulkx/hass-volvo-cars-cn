@@ -50,6 +50,7 @@ custom_components/volvo_cars_cn/
   config_flow.py     登录、重名车辆命名、重新认证
   diagnostics.py     诊断信息：每条流的状态、推送次数、最近的错误（VIN、坐标、令牌、手机号脱敏）
   manifest.json strings.json translations/ icons.json quality_scale.yaml
+  brand/             集成图标（256 和 512 像素），由 docs/icon.svg 导出；自己画的，不用沃尔沃的标志
 tests/
 ```
 

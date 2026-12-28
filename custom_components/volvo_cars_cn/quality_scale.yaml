@@ -8,9 +8,7 @@ rules:
     comment: >-
       State arrives over server-pushed streams. Only the driving journal is
       polled, every hour and after the odometer changed.
-  brands:
-    status: todo
-    comment: No brand images yet.
+  brands: done
   common-modules: done
   config-flow-test-coverage: done
   config-flow: done

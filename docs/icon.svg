@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="tile">
+      <rect width="512" height="512" rx="112"/>
+    </clipPath>
+
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#173C5B"/>
+      <stop offset=".5" stop-color="#0D2943"/>
+      <stop offset="1" stop-color="#050F1C"/>
+    </linearGradient>
+
+    <radialGradient id="air" gradientUnits="userSpaceOnUse" cx="256" cy="151" r="289">
+      <stop stop-color="#36759C" stop-opacity=".57"/>
+      <stop offset=".7" stop-color="#235476" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#143452" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="#497E9F"/>
+      <stop offset=".45" stop-color="#2F5B7B"/>
+      <stop offset="1" stop-color="#173A56"/>
+    </linearGradient>
+
+    <linearGradient id="bonnet" x2="0" y2="1">
+      <stop stop-color="#153854"/>
+      <stop offset=".46" stop-color="#0B2136"/>
+      <stop offset="1" stop-color="#071422" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="crown">
+      <stop stop-color="#89C4E3" stop-opacity="0"/>
+      <stop offset=".24" stop-color="#8BBAD2" stop-opacity=".72"/>
+      <stop offset=".5" stop-color="#C2DBE7" stop-opacity=".9"/>
+      <stop offset=".76" stop-color="#8BBAD2" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#89C4E3" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="brow" gradientUnits="userSpaceOnUse" x1="35" y1="212" x2="225" y2="231">
+      <stop stop-color="#82BDDD" stop-opacity="0"/>
+      <stop offset=".28" stop-color="#80B8D7" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#80B8D7" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="0" y1="220" x2="0" y2="316">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset=".42" stop-color="#F8FEFF"/>
+      <stop offset=".75" stop-color="#DCF6FF"/>
+      <stop offset="1" stop-color="#A7E1FF"/>
+    </linearGradient>
+
+    <radialGradient id="pool" gradientUnits="userSpaceOnUse" cx="256" cy="391" r="215" gradientTransform="translate(0 312.8) scale(1 .2)">
+      <stop stop-color="#4A92BB" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#4A92BB" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" y1="363" x2="0" y2="457">
+      <stop stop-color="#FFF" stop-opacity="0"/>
+      <stop offset=".25" stop-color="#FFF" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#FFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <mask id="wetMask" maskUnits="userSpaceOnUse" x="0" y="355" width="512" height="112">
+      <rect y="355" width="512" height="112" fill="url(#fade)"/>
+    </mask>
+
+    <filter id="halo" x="-40%" y="-80%" width="180%" height="260%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+
+    <filter id="bloom" x="-25%" y="-50%" width="150%" height="200%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+
+    <filter id="reflection" x="-30%" y="-100%" width="160%" height="300%">
+      <feGaussianBlur stdDeviation="9 5"/>
+    </filter>
+
+    <path id="left" d="M42 219 L80 223 L88 249 L245 264 L211 297 L97 286 L106 315 L68 311 Z"/>
+
+    <path id="right" d="M470 219 L432 223 L424 249 L301 261 L267 294 L415 286 L406 315 L444 311 Z"/>
+
+    <g id="lights">
+      <use xlink:href="#left"/>
+      <use xlink:href="#right"/>
+    </g>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#night)"/>
+    <rect width="512" height="512" fill="url(#air)"/>
+
+    <rect width="512" height="512" fill="url(#pool)"/>
+
+    <g transform="translate(256 262) scale(1.09) translate(-256 -262)"><g mask="url(#wetMask)" opacity=".54">
+      <use xlink:href="#lights" fill="#8FD7FA" transform="translate(0 585) scale(1 -.65)" filter="url(#reflection)"/>
+    </g>
+
+    <path d="M31 214 C68 155 154 131 256 131 C358 131 444 155 481 214 L465 319 Q430 365 256 369 Q82 365 47 319 Z" fill="url(#bonnet)"/>
+
+    <path d="M31 214 C68 155 154 131 256 131 C358 131 444 155 481 214 Q372 192 256 192 Q140 192 31 214 Z" fill="url(#glass)"/>
+
+    <path d="M31 214 C68 155 154 131 256 131 C358 131 444 155 481 214" fill="none" stroke="url(#crown)" stroke-width="5"/>
+
+    <path d="M35 207 L225 226" fill="none" stroke="url(#brow)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M35 207 L225 226" fill="none" stroke="url(#brow)" stroke-width="4" stroke-linecap="round" transform="translate(512 0) scale(-1 1)"/>
+
+    <use xlink:href="#lights" fill="#45B3EF" opacity=".46" filter="url(#halo)"/>
+    <use xlink:href="#lights" fill="#92DFFF" opacity=".6" filter="url(#bloom)"/>
+    <use xlink:href="#lights" fill="url(#light)"/>
+
+    <path d="M42 219 L80 223 L88 249 L245 264 L240 269 L85 254 L77 228 L44 224 Z" fill="#FFF" opacity=".84"/>
+    <path d="M470 219 L432 223 L424 249 L301 261 L296 267 L427 254 L435 228 L468 224 Z" fill="#FFF" opacity=".84"/>
+  </g></g>
+</svg>
