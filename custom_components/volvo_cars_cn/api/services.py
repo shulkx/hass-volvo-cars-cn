@@ -95,9 +95,9 @@ STATUS_METHODS: dict[DataSource, Method] = {
         vin_metadata=False,
     ),
     DataSource.LOCATION: Method(
-        "/dtlinternet.DtlInternetService/StreamLastKnownLocations",
-        location_pb2.LastKnownLocationRequest,
-        location_pb2.LastKnownLocation,
+        "/dtlinternet.DtlInternetService/StreamLastParkedLocations",
+        location_pb2.LastParkedLocationRequest,
+        location_pb2.LastParkedLocation,
         host=Host.LOCATION,
     ),
     DataSource.ODOMETER: Method(
@@ -106,23 +106,11 @@ STATUS_METHODS: dict[DataSource, Method] = {
         odometer_pb2.GetOdometerResponse,
     ),
     DataSource.HEALTH: Method(
-        "/services.vehiclestates.health.HealthService/GetLatestHealth",
+        "/services.vehiclestates.health.HealthService/GetHealth",
         health_pb2.GetHealthRequest,
         health_pb2.GetHealthResponse,
-        server_streaming=False,
     ),
 }
-
-# The sources the official app keeps a stream open for while the car page is
-# in the foreground.
-SUBSCRIBED_SOURCES: tuple[DataSource, ...] = (
-    DataSource.EXTERIOR,
-    DataSource.FUEL,
-    DataSource.AVAILABILITY,
-    DataSource.ENGINE_REMOTE_START,
-    DataSource.PRE_CLEANING,
-    DataSource.LOCATION,
-)
 
 
 def status_request(source: DataSource, vin: str) -> Message:
@@ -133,15 +121,14 @@ def status_request(source: DataSource, vin: str) -> Message:
 def state_of(response: Message) -> Message:
     """Return the state part of a state response.
 
-    State responses carry the state in field 3. When the car has sent
-    nothing for a source, the state is empty (all defaults); entities decide
-    what that means (pre-cleaning that never ran is off, fuel is unknown).
-    The location stream sends the state itself.
+    State responses carry the state in field 3, the location in field 2.
+    When the car has sent nothing for a source, the state is empty (all
+    defaults); entities decide what that means (pre-cleaning that never ran
+    is off, fuel is unknown).
     """
-    field = response.DESCRIPTOR.fields_by_number.get(3)
-    if field is None or field.message_type is None:
-        return response
-    return getattr(response, field.name)
+    if isinstance(response, location_pb2.LastParkedLocation):
+        return response.location
+    return getattr(response, response.DESCRIPTOR.fields_by_number[3].name)
 
 
 # The nickname the user gave the car in the official app.

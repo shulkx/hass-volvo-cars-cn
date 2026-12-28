@@ -4,11 +4,11 @@ rules:
     status: exempt
     comment: The integration registers no actions.
   appropriate-polling:
-    status: exempt
-    comment: Nothing is polled; state arrives over server-pushed streams.
-  brands:
-    status: todo
-    comment: No brand images yet.
+    status: done
+    comment: >-
+      State arrives over server-pushed streams. Only the driving journal is
+      polled, every hour and after the odometer changed.
+  brands: done
   common-modules: done
   config-flow-test-coverage: done
   config-flow: done
@@ -46,7 +46,7 @@ rules:
       Entities are unavailable before the first state, for sources the car
       does not support and after a stream lost the session. During a long
       outage (stream in backoff) they keep the last state; this needs a grace
-      period.
+      period. The last trip is unavailable after a failed read.
   integration-owner: done
   log-when-unavailable:
     status: todo
@@ -87,14 +87,14 @@ rules:
   entity-category:
     status: done
     comment: >-
-      Evaluated: every entity so far is a primary control or state of the car;
-      the refresh button is a user action, not a setting or diagnostic.
+      Service, warnings, the connection and the location (Home Assistant's
+      default for trackers) are diagnostic; the others are primary controls or
+      states of the car.
   entity-device-class: done
   entity-disabled-by-default:
     status: done
     comment: >-
-      Evaluated: no entity so far is noisy. The unlock deadline stays unknown
-      on cars that unlock at once, but owners of the others need it.
+      The engine hours to service are disabled. No other entity is noisy.
   entity-translations: done
   exception-translations: done
   icon-translations: done

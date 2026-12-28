@@ -1,9 +1,11 @@
-"""Per-car coordinator: keeps the state streams open and holds the latest state.
+"""Per-car coordinators: the state streams, and the driving journal.
 
 Like the official app, the integration does not poll. Each subscribed source
 has one server stream that sends a snapshot when it opens and a push on every
 change; the stream runner in api/streams.py reopens it by the rules in
 docs/design.md. Snapshots and pushes both replace the source's state here.
+
+Only the driving journal has no stream; its own coordinator reads it.
 """
 
 from __future__ import annotations
@@ -16,31 +18,40 @@ from typing import TYPE_CHECKING
 
 from google.protobuf.message import Message
 
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.helpers.event import async_track_point_in_utc_time
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.event import async_call_later, async_track_point_in_utc_time
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api.account import Vehicle
+from .api.capabilities import Capability, VehicleCapabilities
 from .api.client import GrpcClient, mask_vin
 from .api.commands import VehicleCommands
-from .api.errors import AuthenticationError
+from .api.errors import AuthenticationError, VolvoError
 from .api.proto import exterior_pb2
+from .api.rest import VehicleRestClient
 from .api.services import DataSource, state_of
 from .api.streams import StatusStream
-from .const import DOMAIN, READY_TO_UNLOCK_MAX
+from .api.trips import Trip, async_get_last_trip
+from .const import (
+    DEFAULT_ENGINE_RUNTIME_MINUTES,
+    DOMAIN,
+    READY_TO_UNLOCK_MAX,
+    TRIP_REFRESH_DELAY,
+    TRIP_UPDATE_INTERVAL,
+)
 
 if TYPE_CHECKING:
     from . import VolvoConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
-# The sources this version's entities use. More follow with more entities.
-SUBSCRIBED_SOURCES: tuple[DataSource, ...] = (
-    DataSource.EXTERIOR,
-    DataSource.FUEL,
-    DataSource.PRE_CLEANING,
-)
+# Sources that only some cars have. Not opened if the car lacks the function.
+SOURCE_CAPABILITIES: dict[DataSource, Capability] = {
+    DataSource.ENGINE_REMOTE_START: Capability.ENGINE_REMOTE_START,
+    DataSource.PRE_CLEANING: Capability.AIR_PURIFICATION,
+}
 
 type VehicleData = dict[DataSource, Message]
 
@@ -57,10 +68,18 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
         hass: HomeAssistant,
         config_entry: VolvoConfigEntry,
         client: GrpcClient,
+        rest: VehicleRestClient,
         vehicle: Vehicle,
         device_name: str,
+        capabilities: VehicleCapabilities,
+        *,
+        is_new: bool,
     ) -> None:
-        """Initialize."""
+        """Initialize.
+
+        ``is_new`` tells whether the car has no device yet; see
+        async_add_vehicle_entities.
+        """
         super().__init__(
             hass,
             _LOGGER,
@@ -70,7 +89,11 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
         )
         self.vehicle = vehicle
         self.device_name = device_name
+        self.capabilities = capabilities
+        self.is_new = is_new
         self.commands = VehicleCommands(client, vehicle.vin)
+        # Set and restored by the number entity.
+        self.engine_runtime_minutes = DEFAULT_ENGINE_RUNTIME_MINUTES
         self.unsupported: set[DataSource] = set()
         # Sources whose stream stopped because the session was lost. Their
         # state is stale until the user signs in again, which reloads the entry.
@@ -85,8 +108,12 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
                 on_unsupported=self._async_on_unsupported,
                 on_auth_failed=partial(self._async_on_auth_failed, source),
             )
-            for source in SUBSCRIBED_SOURCES
+            for source in DataSource
+            if (capability := SOURCE_CAPABILITIES.get(source)) is None
+            or capabilities.supports(capability) is not False
         }
+        self.trips = VolvoTripCoordinator(hass, config_entry, rest, vehicle)
+        self._cancel_trip_refresh: CALLBACK_TYPE | None = None
         self._tasks: list[asyncio.Task[None]] = []
         # Set while the car waits for the tailgate handle after a remote
         # unlock ("ready to unlock"); see async_start_ready_to_unlock.
@@ -96,7 +123,7 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
 
     @callback
     def async_start(self) -> None:
-        """Open the state streams in background tasks."""
+        """Open the state streams and read the driving journal in background tasks."""
         for source, stream in self.streams.items():
             self._tasks.append(
                 self.config_entry.async_create_background_task(
@@ -105,9 +132,16 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
                     f"{self.name} {source} stream",
                 )
             )
+        if self.capabilities.supports(Capability.DRIVING_JOURNAL) is not False:
+            self._tasks.append(
+                self.config_entry.async_create_background_task(
+                    self.hass, self.trips.async_refresh(), f"{self.trips.name} first read"
+                )
+            )
 
     async def async_stop(self) -> None:
         """Cancel the state streams and wait until they are closed."""
+        self._async_clear_trip_refresh()
         tasks, self._tasks = self._tasks, []
         for task in tasks:
             task.cancel()
@@ -197,7 +231,40 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
             and self._ends_ready_to_unlock(state)
         ):
             self._async_clear_ready_to_unlock()
+        if source is DataSource.ODOMETER:
+            self._async_on_odometer(state)
         self.async_set_updated_data({**self.data, source: state})
+
+    @callback
+    def _async_on_odometer(self, odometer: Message) -> None:
+        """Read the driving journal soon after the car reports it has been driven."""
+        previous = self.data.get(DataSource.ODOMETER)
+        if (
+            previous is None  # the journal is read at startup anyway
+            or previous.odometer_meters == odometer.odometer_meters
+            or self.capabilities.supports(Capability.DRIVING_JOURNAL) is False
+        ):
+            return
+        self._async_clear_trip_refresh()
+        self._cancel_trip_refresh = async_call_later(
+            self.hass,
+            TRIP_REFRESH_DELAY,
+            HassJob(self._async_refresh_trips, cancel_on_shutdown=True),
+        )
+
+    @callback
+    def _async_refresh_trips(self, _now: datetime) -> None:
+        self._cancel_trip_refresh = None
+        # A task of the entry, so that unloading cancels it
+        self.config_entry.async_create_background_task(
+            self.hass, self.trips.async_refresh(), f"{self.trips.name} after a drive"
+        )
+
+    @callback
+    def _async_clear_trip_refresh(self) -> None:
+        if self._cancel_trip_refresh is not None:
+            self._cancel_trip_refresh()
+            self._cancel_trip_refresh = None
 
     @callback
     def _async_on_unsupported(self, source: DataSource) -> None:
@@ -211,6 +278,53 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
         self.auth_failed.add(source)
         self.async_update_listeners()
         self.config_entry.async_start_reauth(self.hass)
+
+
+class VolvoTripCoordinator(DataUpdateCoordinator[Trip | None]):
+    """Reads one car's last trip from the driving journal.
+
+    The data is None while the journal is empty.
+    """
+
+    config_entry: VolvoConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: VolvoConfigEntry,
+        rest: VehicleRestClient,
+        vehicle: Vehicle,
+    ) -> None:
+        """Initialize."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN} {mask_vin(vehicle.vin)} driving journal",
+            update_interval=TRIP_UPDATE_INTERVAL,
+        )
+        self._rest = rest
+        self._vin = vehicle.vin
+        # Whether the journal has been read once; until then the entities are
+        # unavailable.
+        self.has_read = False
+
+    async def _async_update_data(self) -> Trip | None:
+        """Read the trip that ended last."""
+        try:
+            trip = await async_get_last_trip(self._rest, self._vin)
+        except AuthenticationError as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
+        except VolvoError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        self.has_read = True
+        return trip
 
 
 def _car_time(timestamp: Message) -> datetime:

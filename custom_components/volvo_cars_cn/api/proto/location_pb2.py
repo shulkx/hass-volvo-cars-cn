@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from . import timestamp_pb2 as volvo__cars__cn_dot_api_dot_proto_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n&volvo_cars_cn/api/proto/location.proto\x12\x19volvo_cars_cn.dtlinternet\x1a\'volvo_cars_cn/api/proto/timestamp.proto\"c\n\x08Location\x12\x11\n\tlongitude\x18\x01 \x01(\x01\x12\x10\n\x08latitude\x18\x02 \x01(\x01\x12\x32\n\ttimestamp\x18\x03 \x01(\x0b\x32\x1f.volvo_cars_cn.common.Timestamp\"\x8f\x01\n\x11LastKnownLocation\x12\x0b\n\x03vin\x18\x01 \x01(\t\x12\x11\n\tlongitude\x18\x02 \x01(\x01\x12\x10\n\x08latitude\x18\x03 \x01(\x01\x12\x11\n\ttimestamp\x18\x04 \x01(\x04\x12\x35\n\x08location\x18\x05 \x01(\x0b\x32#.volvo_cars_cn.dtlinternet.Location\"\'\n\x18LastKnownLocationRequest\x12\x0b\n\x03vin\x18\x01 \x01(\tb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n&volvo_cars_cn/api/proto/location.proto\x12\x19volvo_cars_cn.dtlinternet\x1a\'volvo_cars_cn/api/proto/timestamp.proto\"c\n\x08Location\x12\x11\n\tlongitude\x18\x01 \x01(\x01\x12\x10\n\x08latitude\x18\x02 \x01(\x01\x12\x32\n\ttimestamp\x18\x03 \x01(\x0b\x32\x1f.volvo_cars_cn.common.Timestamp\"X\n\x12LastParkedLocation\x12\x0b\n\x03vin\x18\x01 \x01(\t\x12\x35\n\x08location\x18\x02 \x01(\x0b\x32#.volvo_cars_cn.dtlinternet.Location\"(\n\x19LastParkedLocationRequest\x12\x0b\n\x03vin\x18\x01 \x01(\tb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,8 +34,8 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_LOCATION']._serialized_start=110
   _globals['_LOCATION']._serialized_end=209
-  _globals['_LASTKNOWNLOCATION']._serialized_start=212
-  _globals['_LASTKNOWNLOCATION']._serialized_end=355
-  _globals['_LASTKNOWNLOCATIONREQUEST']._serialized_start=357
-  _globals['_LASTKNOWNLOCATIONREQUEST']._serialized_end=396
+  _globals['_LASTPARKEDLOCATION']._serialized_start=211
+  _globals['_LASTPARKEDLOCATION']._serialized_end=299
+  _globals['_LASTPARKEDLOCATIONREQUEST']._serialized_start=301
+  _globals['_LASTPARKEDLOCATIONREQUEST']._serialized_end=341
 # @@protoc_insertion_point(module_scope)

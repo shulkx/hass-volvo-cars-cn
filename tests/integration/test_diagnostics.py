@@ -35,9 +35,12 @@ async def test_diagnostics(
     mock_api.push(DataSource.FUEL, fuel(40, 500))
     # A location as it would arrive, to check coordinates are removed. Negative,
     # so that the check below cannot match a timestamp by chance.
-    mock_api.get(DataSource.FUEL).on_message(
+    mock_api.push(
         DataSource.LOCATION,
-        location_pb2.LastKnownLocation(vin=TEST_VIN, longitude=-123.25, latitude=-45.75),
+        location_pb2.LastParkedLocation(
+            vin=TEST_VIN,
+            location=location_pb2.Location(longitude=-123.25, latitude=-45.75),
+        ),
     )
     await hass.async_block_till_done()
 
@@ -58,6 +61,12 @@ async def test_diagnostics(
     assert vehicle["state"]["location"]["longitude"] == "**REDACTED**"
     assert vehicle["last_command"] is None
     assert vehicle["ready_to_unlock_until"] is None
+    assert "supportsAirPurification" in vehicle["capabilities"]
+    assert vehicle["driving_journal"] == {
+        "last_update_success": True,
+        "has_read": True,
+        "end_odometer_meters": 45_678_900,
+    }
 
 
 async def test_diagnostics_last_command(

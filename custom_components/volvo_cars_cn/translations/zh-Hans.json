@@ -79,16 +79,80 @@
       },
       "tailgate": {
         "name": "尾门"
+      },
+      "sunroof": {
+        "name": "天窗"
+      },
+      "alarm": {
+        "name": "防盗警报",
+        "state": {
+          "on": "已触发",
+          "off": "未触发"
+        }
+      },
+      "brake_fluid_level_warning": {
+        "name": "制动液"
+      },
+      "engine_coolant_level_warning": {
+        "name": "冷却液"
+      },
+      "oil_level_warning": {
+        "name": "机油"
+      },
+      "washer_fluid_level_warning": {
+        "name": "玻璃水"
+      },
+      "front_left_tyre_pressure_warning": {
+        "name": "左前胎压警告"
+      },
+      "front_right_tyre_pressure_warning": {
+        "name": "右前胎压警告"
+      },
+      "rear_left_tyre_pressure_warning": {
+        "name": "左后胎压警告"
+      },
+      "rear_right_tyre_pressure_warning": {
+        "name": "右后胎压警告"
+      },
+      "low_voltage_battery_warning": {
+        "name": "12 V 电池"
+      },
+      "exterior_light_warning": {
+        "name": "车外灯光"
       }
     },
     "button": {
+      "flash": {
+        "name": "闪灯"
+      },
+      "honk_flash": {
+        "name": "鸣笛并闪灯"
+      },
+      "open_tailgate": {
+        "name": "打开尾门"
+      },
       "refresh": {
         "name": "刷新车辆状态"
+      }
+    },
+    "cover": {
+      "windows": {
+        "name": "车窗"
+      }
+    },
+    "device_tracker": {
+      "location": {
+        "name": "位置"
       }
     },
     "lock": {
       "lock": {
         "name": "车门锁"
+      }
+    },
+    "number": {
+      "engine_remote_start_duration": {
+        "name": "远程启动时长"
       }
     },
     "sensor": {
@@ -111,13 +175,134 @@
       "pre_cleaning_end_time": {
         "name": "空气净化结束时间"
       },
+      "engine_remote_start_status": {
+        "name": "远程启动状态",
+        "state": {
+          "running": "运行中",
+          "starting": "正在启动",
+          "stopping": "正在停止",
+          "off": "未运行",
+          "max_attempts": "启动失败：要先用钥匙启动一次",
+          "car_unlocked": "启动失败：车没锁",
+          "key_in_car": "启动失败：钥匙在车内",
+          "door_open": "启动失败：车门开着",
+          "hood_open": "启动失败：引擎盖开着",
+          "incorrect_gear": "启动失败：不在 P 挡",
+          "person_in_car": "启动失败：车内有人",
+          "pedal_pressed": "启动失败：踏板被踩下",
+          "low_fuel": "启动失败：油量过低",
+          "low_battery": "启动失败：蓄电池电量过低",
+          "low_battery_and_fuel": "启动失败：蓄电池电量和油量过低",
+          "charger_plugged": "启动失败：充电线已连接",
+          "engine_coolant": "启动失败：发动机冷却故障",
+          "battery_coolant": "启动失败：电池冷却故障",
+          "service_required": "启动失败：需要保养或维修",
+          "other": "启动失败"
+        }
+      },
+      "engine_remote_start_end_time": {
+        "name": "远程启动结束时间"
+      },
       "ready_to_unlock_until": {
         "name": "准备解锁截止时间"
+      },
+      "average_fuel_consumption": {
+        "name": "平均油耗"
+      },
+      "average_fuel_consumption_automatic": {
+        "name": "平均油耗（自动）"
+      },
+      "odometer": {
+        "name": "总里程"
+      },
+      "trip_meter_manual": {
+        "name": "小计里程（手动）"
+      },
+      "trip_meter_automatic": {
+        "name": "小计里程（自动）"
+      },
+      "average_speed": {
+        "name": "平均速度"
+      },
+      "average_speed_automatic": {
+        "name": "平均速度（自动）"
+      },
+      "connection": {
+        "name": "在线状态",
+        "state": {
+          "online": "在线",
+          "offline": "离线",
+          "power_saving": "省电模式",
+          "in_use": "车辆使用中",
+          "updating": "正在升级",
+          "stolen_vehicle_tracking": "失窃追踪中",
+          "service_mode": "维修模式"
+        }
+      },
+      "usage_mode": {
+        "name": "使用模式",
+        "state": {
+          "abandoned": "长时间未使用",
+          "inactive": "未使用",
+          "convenience": "便利模式",
+          "active": "已启用",
+          "driving": "行驶中",
+          "engine_on": "发动机运行",
+          "engine_off": "发动机关闭"
+        }
+      },
+      "service_status": {
+        "name": "保养状态",
+        "state": {
+          "ok": "正常",
+          "due_soon": "即将到期",
+          "due": "已到期",
+          "overdue": "已过期"
+        }
+      },
+      "days_to_service": {
+        "name": "距保养时间"
+      },
+      "distance_to_service": {
+        "name": "距保养里程"
+      },
+      "engine_hours_to_service": {
+        "name": "距保养发动机小时"
+      },
+      "front_left_tyre_pressure": {
+        "name": "左前胎压"
+      },
+      "front_right_tyre_pressure": {
+        "name": "右前胎压"
+      },
+      "rear_left_tyre_pressure": {
+        "name": "左后胎压"
+      },
+      "rear_right_tyre_pressure": {
+        "name": "右后胎压"
+      },
+      "last_trip_distance": {
+        "name": "上次行程里程"
+      },
+      "last_trip_duration": {
+        "name": "上次行程时长"
+      },
+      "last_trip_end_time": {
+        "name": "上次行程结束时间"
+      },
+      "last_trip_fuel_consumption": {
+        "name": "上次行程耗油量"
+      },
+      "last_trip_average_fuel_consumption": {
+        "name": "上次行程平均油耗"
       }
     },
     "switch": {
       "pre_cleaning": {
         "name": "空气净化"
+      },
+      "engine_remote_start": {
+        "name": "远程启动"
       }
     }
   },
@@ -181,6 +366,54 @@
     },
     "lock_ready_to_unlock": {
       "message": "车辆正在等待拉动后备箱把手，这期间不能上锁。没人拉的话，到时间车会保持上锁。"
+    },
+    "engine_start_max_attempts": {
+      "message": "已经远程启动过两次。要先用钥匙启动一次，才能再远程启动。"
+    },
+    "engine_start_car_unlocked": {
+      "message": "车没锁，不能远程启动。锁好车再试。"
+    },
+    "engine_start_key_in_car": {
+      "message": "钥匙在车内，不能远程启动。"
+    },
+    "engine_start_door_open": {
+      "message": "有车门开着，不能远程启动。关好并锁好车门再试。"
+    },
+    "engine_start_hood_open": {
+      "message": "引擎盖开着，不能远程启动。关好再试。"
+    },
+    "engine_start_incorrect_gear": {
+      "message": "车不在 P 挡，不能远程启动。"
+    },
+    "engine_start_person_in_car": {
+      "message": "车内有人，不能远程启动。"
+    },
+    "engine_start_pedal_pressed": {
+      "message": "踏板被踩下，不能远程启动。"
+    },
+    "engine_start_low_fuel": {
+      "message": "油量过低，不能远程启动。"
+    },
+    "engine_start_low_battery": {
+      "message": "蓄电池电量过低，不能远程启动。"
+    },
+    "engine_start_low_battery_and_fuel": {
+      "message": "蓄电池电量和油量过低，不能远程启动。"
+    },
+    "engine_start_charger_plugged": {
+      "message": "充电线已连接，不能远程启动。"
+    },
+    "engine_start_engine_coolant": {
+      "message": "发动机冷却系统有故障，不能远程启动。"
+    },
+    "engine_start_battery_coolant": {
+      "message": "电池冷却系统有故障，不能远程启动。"
+    },
+    "engine_start_service_required": {
+      "message": "车辆需要保养或维修，不能远程启动。"
+    },
+    "engine_start_other": {
+      "message": "车没能远程启动，也没有给出具体原因。"
     },
     "no_vehicles": {
       "message": "这个账号下没有绑定车辆。Home Assistant 会稍后重试。"

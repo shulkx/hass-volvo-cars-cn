@@ -13,8 +13,10 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api.account import AccountClient, Vehicle
 from .api.auth import IamClient, TokenManager, TokenSet
+from .api.capabilities import VehicleCapabilities, async_get_capabilities
 from .api.client import GrpcClient, mask_vin
 from .api.errors import AuthenticationError, ServiceError, VolvoError
+from .api.rest import VehicleRestClient
 from .const import CONF_TOKENS, CONF_VEHICLE_NAMES, DOMAIN, PLATFORMS
 from .helpers import async_get_device_id
 from .coordinator import VolvoVehicleCoordinator
@@ -36,7 +38,8 @@ type VolvoConfigEntry = ConfigEntry[VolvoRuntimeData]
 
 async def async_setup_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> bool:
     """Set up the cars of one account."""
-    iam = IamClient(async_get_clientsession(hass), device_id=await async_get_device_id(hass))
+    session = async_get_clientsession(hass)
+    iam = IamClient(session, device_id=await async_get_device_id(hass))
 
     @callback
     def _async_save_tokens(tokens: TokenSet) -> None:
@@ -48,6 +51,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> boo
         iam, TokenSet.from_dict(entry.data[CONF_TOKENS]), on_refresh=_async_save_tokens
     )
     client = GrpcClient(tokens)
+    rest = VehicleRestClient(session, tokens)
     account = AccountClient(iam, tokens, client)
 
     try:
@@ -59,6 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> boo
             vehicle.vin: await _async_device_name(hass, entry, account, vehicle)
             for vehicle in vehicles
         }
+        capabilities = await _async_capabilities(rest)
     except AuthenticationError as err:
         await client.async_close()
         raise ConfigEntryAuthFailed(
@@ -76,8 +81,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> boo
         await client.async_close()
         raise ConfigEntryNotReady(translation_domain=DOMAIN, translation_key="no_vehicles")
 
+    registry = dr.async_get(hass)
     coordinators = {
-        vehicle.vin: VolvoVehicleCoordinator(hass, entry, client, vehicle, names[vehicle.vin])
+        vehicle.vin: VolvoVehicleCoordinator(
+            hass,
+            entry,
+            client,
+            rest,
+            vehicle,
+            names[vehicle.vin],
+            capabilities.get(vehicle.vin, VehicleCapabilities()),
+            is_new=registry.async_get_device_by_identifier(
+                (DOMAIN, vehicle.vin), entry.entry_id
+            )
+            is None,
+        )
         for vehicle in vehicles
     }
     entry.runtime_data = VolvoRuntimeData(client, tokens, coordinators)
@@ -97,6 +115,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> bo
             await coordinator.async_stop()
         await entry.runtime_data.client.async_close()
     return unload_ok
+
+
+async def _async_capabilities(rest: VehicleRestClient) -> dict[str, VehicleCapabilities]:
+    """What each car can do, by VIN. Empty if the table cannot be read.
+
+    The state streams and commands work without the table, so a failure must
+    not keep the integration from loading.
+    """
+    try:
+        return await async_get_capabilities(rest)
+    except AuthenticationError:
+        raise
+    except VolvoError as err:
+        _LOGGER.warning("Cannot read what the cars support, showing the known entities: %s", err)
+        return {}
 
 
 async def _async_device_name(

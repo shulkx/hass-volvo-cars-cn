@@ -79,16 +79,80 @@
       },
       "tailgate": {
         "name": "Tailgate"
+      },
+      "sunroof": {
+        "name": "Sunroof"
+      },
+      "alarm": {
+        "name": "Theft alarm",
+        "state": {
+          "on": "Triggered",
+          "off": "Not triggered"
+        }
+      },
+      "brake_fluid_level_warning": {
+        "name": "Brake fluid"
+      },
+      "engine_coolant_level_warning": {
+        "name": "Engine coolant"
+      },
+      "oil_level_warning": {
+        "name": "Engine oil"
+      },
+      "washer_fluid_level_warning": {
+        "name": "Washer fluid"
+      },
+      "front_left_tyre_pressure_warning": {
+        "name": "Front left tyre warning"
+      },
+      "front_right_tyre_pressure_warning": {
+        "name": "Front right tyre warning"
+      },
+      "rear_left_tyre_pressure_warning": {
+        "name": "Rear left tyre warning"
+      },
+      "rear_right_tyre_pressure_warning": {
+        "name": "Rear right tyre warning"
+      },
+      "low_voltage_battery_warning": {
+        "name": "12 V battery"
+      },
+      "exterior_light_warning": {
+        "name": "Exterior lights"
       }
     },
     "button": {
+      "flash": {
+        "name": "Flash lights"
+      },
+      "honk_flash": {
+        "name": "Honk and flash"
+      },
+      "open_tailgate": {
+        "name": "Open tailgate"
+      },
       "refresh": {
         "name": "Refresh vehicle status"
+      }
+    },
+    "cover": {
+      "windows": {
+        "name": "Windows"
+      }
+    },
+    "device_tracker": {
+      "location": {
+        "name": "Location"
       }
     },
     "lock": {
       "lock": {
         "name": "Lock"
+      }
+    },
+    "number": {
+      "engine_remote_start_duration": {
+        "name": "Remote start duration"
       }
     },
     "sensor": {
@@ -111,13 +175,134 @@
       "pre_cleaning_end_time": {
         "name": "Air purification end time"
       },
+      "engine_remote_start_status": {
+        "name": "Remote start status",
+        "state": {
+          "running": "Running",
+          "starting": "Starting",
+          "stopping": "Stopping",
+          "off": "Off",
+          "max_attempts": "Failed: start with the key first",
+          "car_unlocked": "Failed: car not locked",
+          "key_in_car": "Failed: key in the car",
+          "door_open": "Failed: door open",
+          "hood_open": "Failed: hood open",
+          "incorrect_gear": "Failed: not in park",
+          "person_in_car": "Failed: someone in the car",
+          "pedal_pressed": "Failed: pedal pressed",
+          "low_fuel": "Failed: low fuel",
+          "low_battery": "Failed: low battery",
+          "low_battery_and_fuel": "Failed: low battery and fuel",
+          "charger_plugged": "Failed: charging cable connected",
+          "engine_coolant": "Failed: engine coolant",
+          "battery_coolant": "Failed: battery coolant",
+          "service_required": "Failed: service required",
+          "other": "Failed"
+        }
+      },
+      "engine_remote_start_end_time": {
+        "name": "Remote start end time"
+      },
       "ready_to_unlock_until": {
         "name": "Ready to unlock until"
+      },
+      "average_fuel_consumption": {
+        "name": "Average fuel consumption"
+      },
+      "average_fuel_consumption_automatic": {
+        "name": "Average fuel consumption (automatic)"
+      },
+      "odometer": {
+        "name": "Odometer"
+      },
+      "trip_meter_manual": {
+        "name": "Trip meter (manual)"
+      },
+      "trip_meter_automatic": {
+        "name": "Trip meter (automatic)"
+      },
+      "average_speed": {
+        "name": "Average speed"
+      },
+      "average_speed_automatic": {
+        "name": "Average speed (automatic)"
+      },
+      "connection": {
+        "name": "Connection",
+        "state": {
+          "online": "Online",
+          "offline": "Offline",
+          "power_saving": "Power saving mode",
+          "in_use": "Car in use",
+          "updating": "Installing an update",
+          "stolen_vehicle_tracking": "Stolen vehicle tracking",
+          "service_mode": "Service mode"
+        }
+      },
+      "usage_mode": {
+        "name": "Usage mode",
+        "state": {
+          "abandoned": "Abandoned",
+          "inactive": "Inactive",
+          "convenience": "Convenience",
+          "active": "Active",
+          "driving": "Driving",
+          "engine_on": "Engine on",
+          "engine_off": "Engine off"
+        }
+      },
+      "service_status": {
+        "name": "Service",
+        "state": {
+          "ok": "OK",
+          "due_soon": "Due soon",
+          "due": "Due",
+          "overdue": "Overdue"
+        }
+      },
+      "days_to_service": {
+        "name": "Time to service"
+      },
+      "distance_to_service": {
+        "name": "Distance to service"
+      },
+      "engine_hours_to_service": {
+        "name": "Engine hours to service"
+      },
+      "front_left_tyre_pressure": {
+        "name": "Front left tyre pressure"
+      },
+      "front_right_tyre_pressure": {
+        "name": "Front right tyre pressure"
+      },
+      "rear_left_tyre_pressure": {
+        "name": "Rear left tyre pressure"
+      },
+      "rear_right_tyre_pressure": {
+        "name": "Rear right tyre pressure"
+      },
+      "last_trip_distance": {
+        "name": "Last trip distance"
+      },
+      "last_trip_duration": {
+        "name": "Last trip duration"
+      },
+      "last_trip_end_time": {
+        "name": "Last trip end time"
+      },
+      "last_trip_fuel_consumption": {
+        "name": "Last trip fuel consumption"
+      },
+      "last_trip_average_fuel_consumption": {
+        "name": "Last trip average fuel consumption"
       }
     },
     "switch": {
       "pre_cleaning": {
         "name": "Air purification"
+      },
+      "engine_remote_start": {
+        "name": "Remote start"
       }
     }
   },
@@ -181,6 +366,54 @@
     },
     "lock_ready_to_unlock": {
       "message": "The car is waiting for its tailgate handle to be pulled and cannot be locked meanwhile. If nobody pulls it, the car stays locked when the time is up."
+    },
+    "engine_start_max_attempts": {
+      "message": "The car has been started remotely twice. Start it with the key once before the next remote start."
+    },
+    "engine_start_car_unlocked": {
+      "message": "The car cannot be started remotely because it is not locked. Lock it and try again."
+    },
+    "engine_start_key_in_car": {
+      "message": "The car cannot be started remotely because a key is inside."
+    },
+    "engine_start_door_open": {
+      "message": "The car cannot be started remotely because a door is open. Close and lock all doors and try again."
+    },
+    "engine_start_hood_open": {
+      "message": "The car cannot be started remotely because the hood is open. Close it and try again."
+    },
+    "engine_start_incorrect_gear": {
+      "message": "The car cannot be started remotely because it is not in park (P)."
+    },
+    "engine_start_person_in_car": {
+      "message": "The car cannot be started remotely because someone is inside."
+    },
+    "engine_start_pedal_pressed": {
+      "message": "The car cannot be started remotely because a pedal is pressed."
+    },
+    "engine_start_low_fuel": {
+      "message": "The fuel level is too low to start the car remotely."
+    },
+    "engine_start_low_battery": {
+      "message": "The battery is too low to start the car remotely."
+    },
+    "engine_start_low_battery_and_fuel": {
+      "message": "The battery and the fuel level are too low to start the car remotely."
+    },
+    "engine_start_charger_plugged": {
+      "message": "The car cannot be started remotely because the charging cable is connected."
+    },
+    "engine_start_engine_coolant": {
+      "message": "The car cannot be started remotely because of an engine coolant fault."
+    },
+    "engine_start_battery_coolant": {
+      "message": "The car cannot be started remotely because of a battery coolant fault."
+    },
+    "engine_start_service_required": {
+      "message": "The car cannot be started remotely because it needs service."
+    },
+    "engine_start_other": {
+      "message": "The car could not be started remotely and gave no specific reason."
     },
     "no_vehicles": {
       "message": "No cars are bound to this account. Home Assistant will try again."

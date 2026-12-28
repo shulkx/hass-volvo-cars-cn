@@ -69,7 +69,7 @@ def test_state_request_is_vin_at_field_2() -> None:
 
 
 def test_location_request_is_vin_at_field_1() -> None:
-    raw = location_pb2.LastKnownLocationRequest(vin=TEST_VIN).SerializeToString()
+    raw = location_pb2.LastParkedLocationRequest(vin=TEST_VIN).SerializeToString()
     assert raw == f_bytes(1, TEST_VIN)
 
 
@@ -111,8 +111,9 @@ def test_state_of() -> None:
     response = fuel_pb2.GetFuelResponse.FromString(state_response(f_float(4, 31.5)))
     assert state_of(response) == fuel_pb2.Fuel(fuel_amount_liters=31.5)
     assert state_of(fuel_pb2.GetFuelResponse(vin=TEST_VIN)) == fuel_pb2.Fuel()
-    location = location_pb2.LastKnownLocation(vin=TEST_VIN)
-    assert state_of(location) is location
+    location = location_pb2.Location(longitude=121.5, latitude=31.25)
+    assert state_of(location_pb2.LastParkedLocation(vin=TEST_VIN, location=location)) == location
+    assert state_of(location_pb2.LastParkedLocation(vin=TEST_VIN)) == location_pb2.Location()
 
 
 def test_odometer() -> None:
@@ -171,9 +172,10 @@ def test_health() -> None:
 
 
 def test_location() -> None:
-    raw = f_bytes(1, TEST_VIN) + f_double(2, 121.5) + f_double(3, 31.25)
-    loc = location_pb2.LastKnownLocation.FromString(raw)
-    assert (loc.longitude, loc.latitude) == (121.5, 31.25)
+    position = f_double(1, 121.5) + f_double(2, 31.25) + f_bytes(3, f_varint(1, 100))
+    raw = f_bytes(1, TEST_VIN) + f_bytes(2, position)
+    loc = location_pb2.LastParkedLocation.FromString(raw).location
+    assert (loc.longitude, loc.latitude, loc.timestamp.seconds) == (121.5, 31.25, 100)
 
 
 def test_invocation_request() -> None:

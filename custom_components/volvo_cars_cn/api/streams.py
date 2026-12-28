@@ -106,8 +106,6 @@ class StatusStream:
         stall_timeout: float = STALL_TIMEOUT,
     ) -> None:
         method = STATUS_METHODS[source]
-        if not method.server_streaming:
-            raise ValueError(f"{source} has no stream")
         self._client = client
         self._source = source
         self._vin = vin

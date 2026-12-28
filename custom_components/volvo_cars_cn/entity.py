@@ -3,20 +3,25 @@
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 import logging
+from typing import TYPE_CHECKING, Any
 
 from google.protobuf.message import Message
 
-from homeassistant.core import CALLBACK_TYPE, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .api.account import Vehicle
+from .api.capabilities import Capability
 from .api.client import mask_vin
 from .api.commands import CommandResult
 from .api.errors import (
@@ -30,6 +35,11 @@ from .api.services import DataSource
 from .const import CONFIRM_TIMEOUT, DOMAIN, MANUFACTURER
 from .coordinator import VolvoVehicleCoordinator
 
+if TYPE_CHECKING:
+    from homeassistant.helpers.entity import Entity
+
+    from . import VolvoConfigEntry
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -38,10 +48,111 @@ class VolvoEntityDescription(EntityDescription):
     """Describes a Volvo entity.
 
     ``source`` is the state source the entity reads; None for entities that
-    only send commands.
+    only send commands. ``capabilities`` are the flags of the capability table
+    that the car needs for this entity; empty if every car has it. A car with
+    the flag ``not_with`` has no use for the entity.
+    ``reported_fn`` is for values that only some cars report and no flag
+    covers: the entity is added once it returns True for the source's state.
     """
 
     source: DataSource | None = None
+    capabilities: tuple[Capability, ...] = ()
+    not_with: Capability | None = None
+    reported_fn: Callable[[Any], bool] | None = None
+
+
+def vehicle_unique_id(vehicle: Vehicle, description: VolvoEntityDescription) -> str:
+    """Unique ID of a car's entity."""
+    return f"{vehicle.vin}_{description.key}"
+
+
+def vehicle_device_info(coordinator: VolvoVehicleCoordinator) -> DeviceInfo:
+    """Device of a car."""
+    vehicle = coordinator.vehicle
+    return DeviceInfo(
+        identifiers={(DOMAIN, vehicle.vin)},
+        manufacturer=MANUFACTURER,
+        model=vehicle.model,
+        name=coordinator.device_name,
+    )
+
+
+@callback
+def async_add_vehicle_entities[DescriptionT: VolvoEntityDescription](
+    hass: HomeAssistant,
+    entry: VolvoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    platform: str,
+    descriptions: Iterable[DescriptionT],
+    create: Callable[[VolvoVehicleCoordinator, DescriptionT], Entity],
+) -> None:
+    """Add the entities each car supports.
+
+    Like the official app, a function the capability table says the car lacks
+    is not shown; an entity left from before is removed. If the table does not
+    say, for example because it could not be read this time, a known car keeps
+    the entities it has and a new car gets all of them.
+    """
+    registry = er.async_get(hass)
+    for coordinator in entry.runtime_data.coordinators.values():
+        ready: list[DescriptionT] = []
+        waiting: list[DescriptionT] = []
+        for description in descriptions:
+            entity_id = registry.async_get_entity_id(
+                platform, DOMAIN, vehicle_unique_id(coordinator.vehicle, description)
+            )
+            if (
+                entity_id is not None
+                and (known := registry.async_get(entity_id)) is not None
+                and known.config_entry_id != entry.entry_id
+            ):
+                entity_id = None  # the same car through another account
+            supported = coordinator.capabilities.supports(*description.capabilities)
+            if description.not_with is not None and coordinator.capabilities.supports(
+                description.not_with
+            ):
+                supported = False
+            if supported is False and entity_id is not None:
+                registry.async_remove(entity_id)
+            if supported is None:
+                supported = coordinator.is_new or entity_id is not None
+            if not supported:
+                continue
+            if description.reported_fn is not None and entity_id is None:
+                waiting.append(description)
+            else:
+                ready.append(description)
+        async_add_entities(create(coordinator, description) for description in ready)
+        if waiting:
+            _async_add_when_reported(entry, async_add_entities, coordinator, waiting, create)
+
+
+@callback
+def _async_add_when_reported[DescriptionT: VolvoEntityDescription](
+    entry: VolvoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    coordinator: VolvoVehicleCoordinator,
+    waiting: list[DescriptionT],
+    create: Callable[[VolvoVehicleCoordinator, DescriptionT], Entity],
+) -> None:
+    """Add each entity once the car has reported a value for it."""
+
+    @callback
+    def _async_check() -> None:
+        reported = [
+            description
+            for description in waiting
+            if description.source is not None
+            and description.reported_fn is not None
+            and coordinator.has_state(description.source)
+            and description.reported_fn(coordinator.data[description.source])
+        ]
+        if reported:
+            for description in reported:
+                waiting.remove(description)
+            async_add_entities(create(coordinator, description) for description in reported)
+
+    entry.async_on_unload(coordinator.async_add_listener(_async_check))
 
 
 class VolvoEntity(CoordinatorEntity[VolvoVehicleCoordinator]):
@@ -56,14 +167,8 @@ class VolvoEntity(CoordinatorEntity[VolvoVehicleCoordinator]):
         """Initialize."""
         super().__init__(coordinator)
         self.entity_description = description
-        vehicle = coordinator.vehicle
-        self._attr_unique_id = f"{vehicle.vin}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, vehicle.vin)},
-            manufacturer=MANUFACTURER,
-            model=vehicle.model,
-            name=coordinator.device_name,
-        )
+        self._attr_unique_id = vehicle_unique_id(coordinator.vehicle, description)
+        self._attr_device_info = vehicle_device_info(coordinator)
 
     @property
     def available(self) -> bool:

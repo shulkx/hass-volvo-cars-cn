@@ -22,10 +22,19 @@ from custom_components.volvo_cars_cn.api.services import (
     DataSource,
     Host,
     Invocation,
+    Method,
     status_request,
 )
 
 from .fakes import TEST_VIN, rpc_error
+
+UNARY = Method(
+    "/test.HealthService/GetHealthOnce",
+    health_pb2.GetHealthRequest,
+    health_pb2.GetHealthResponse,
+    server_streaming=False,
+)
+UNARY_REQUEST = health_pb2.GetHealthRequest(vin=TEST_VIN)
 
 
 class FakeTokens:
@@ -145,7 +154,7 @@ async def test_stream_metadata_and_channel_reuse() -> None:
     )
     assert exterior.calls[0]["timeout"] is None
     assert h.channels[Host.LOCATION].callables[0].path == (
-        "/dtlinternet.DtlInternetService/StreamLastKnownLocations"
+        "/dtlinternet.DtlInternetService/StreamLastParkedLocations"
     )
 
 
@@ -183,9 +192,9 @@ async def test_vin_metadata_follows_the_app() -> None:
 
 async def test_stream_and_unary_kinds_are_checked() -> None:
     h = Harness()
-    request = status_request(DataSource.HEALTH, TEST_VIN)
     with pytest.raises(ValueError):
-        await h.client.async_open_stream(STATUS_METHODS[DataSource.HEALTH], request, TEST_VIN)
+        await h.client.async_open_stream(UNARY, UNARY_REQUEST, TEST_VIN)
+    request = status_request(DataSource.EXTERIOR, TEST_VIN)
     with pytest.raises(ValueError):
         await h.client.async_call(STATUS_METHODS[DataSource.EXTERIOR], request, TEST_VIN)
 
@@ -195,13 +204,13 @@ async def test_unary_call() -> None:
     h = Harness(answer)
 
     result = await h.client.async_call(
-        STATUS_METHODS[DataSource.HEALTH], status_request(DataSource.HEALTH, TEST_VIN), TEST_VIN
+        UNARY, UNARY_REQUEST, TEST_VIN
     )
 
     assert result is answer
     mc = h.channels[Host.STATUS].callables[0]
     assert mc.kind == "unary_unary"
-    assert mc.path == "/services.vehiclestates.health.HealthService/GetLatestHealth"
+    assert mc.path == UNARY.path
     assert mc.calls[0]["timeout"] == 30.0
 
 
@@ -210,7 +219,7 @@ async def test_unary_call_refreshes_once_on_unauthenticated() -> None:
     h = Harness(rpc_error(grpc.StatusCode.UNAUTHENTICATED), answer)
 
     result = await h.client.async_call(
-        STATUS_METHODS[DataSource.HEALTH], status_request(DataSource.HEALTH, TEST_VIN), TEST_VIN
+        UNARY, UNARY_REQUEST, TEST_VIN
     )
 
     assert result is answer
@@ -236,7 +245,7 @@ async def test_unary_call_errors(answers: list[Any], error: type[Exception]) -> 
 
     with pytest.raises(error):
         await h.client.async_call(
-            STATUS_METHODS[DataSource.HEALTH], status_request(DataSource.HEALTH, TEST_VIN), TEST_VIN
+            UNARY, UNARY_REQUEST, TEST_VIN
         )
 
 
@@ -269,7 +278,7 @@ async def test_closed_client_opens_no_calls() -> None:
         await h.client.async_open_stream(STATUS_METHODS[DataSource.EXTERIOR], request, TEST_VIN)
     with pytest.raises(ClientClosedError):
         await h.client.async_call(
-            STATUS_METHODS[DataSource.HEALTH], status_request(DataSource.HEALTH, TEST_VIN), TEST_VIN
+            UNARY, UNARY_REQUEST, TEST_VIN
         )
     assert not h.channels  # no channel was opened again
 
@@ -285,7 +294,7 @@ async def test_call_ended_by_close() -> None:
     h.answers.append(close_during_call)
     with pytest.raises(ClientClosedError):
         await h.client.async_call(
-            STATUS_METHODS[DataSource.HEALTH], status_request(DataSource.HEALTH, TEST_VIN), TEST_VIN
+            UNARY, UNARY_REQUEST, TEST_VIN
         )
 
 
@@ -301,7 +310,7 @@ async def test_cancelled_call_still_cancels() -> None:
     h.answers.append(hang)
     task = asyncio.create_task(
         h.client.async_call(
-            STATUS_METHODS[DataSource.HEALTH], status_request(DataSource.HEALTH, TEST_VIN), TEST_VIN
+            UNARY, UNARY_REQUEST, TEST_VIN
         )
     )
     await started.wait()

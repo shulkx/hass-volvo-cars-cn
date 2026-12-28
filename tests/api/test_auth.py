@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import re
+import traceback
 from typing import Any
 
 import aiohttp
@@ -41,6 +42,7 @@ from custom_components.volvo_cars_cn.api.errors import (
 KEY = "test-key"
 SECRET = "test-secret"
 NOW = datetime(2026, 12, 15, 8, 30, 45, tzinfo=UTC)
+REFRESH_TOKEN = "ref-1a2b3c"
 
 
 def make_jwt(exp: float) -> str:
@@ -171,7 +173,9 @@ class FakeResponse:
         self._body = body
         self.headers = headers or {}
 
-    async def text(self) -> str:
+    async def text(self, errors: str = "strict") -> str:
+        if isinstance(self._body, bytes):
+            return self._body.decode("utf-8", errors)
         return self._body if isinstance(self._body, str) else json.dumps(self._body)
 
     async def __aenter__(self) -> FakeResponse:
@@ -514,10 +518,28 @@ async def test_login_trouble_is_not_auth_error(answer: Any) -> None:
     assert not isinstance(exc_info.value, AuthenticationError)
 
 
-async def test_network_error_is_cannot_connect() -> None:
-    iam = IamClient(FakeSession(TimeoutError()), ApigSigner(KEY, SECRET))
+@pytest.mark.parametrize(
+    "error",
+    [error(f"?refreshToken={REFRESH_TOKEN}") for error in (TimeoutError, aiohttp.ClientError)],
+)
+async def test_network_error_does_not_show_the_tokens(error: Exception) -> None:
+    """aiohttp errors can contain the URL, which has the refresh token in it."""
+    session = FakeSession(error)
+    iam = IamClient(session, ApigSigner(KEY, SECRET))
 
-    with pytest.raises(CannotConnectError):
+    with pytest.raises(CannotConnectError) as exc_info:
+        await iam.async_refresh(TokenSet("acc", REFRESH_TOKEN))
+
+    assert type(error).__name__ in str(exc_info.value)
+    assert REFRESH_TOKEN not in "".join(traceback.format_exception(exc_info.value))
+    assert session.requests[0]["allow_redirects"] is False
+
+
+async def test_undecodable_answer_is_an_api_error() -> None:
+    """A gateway may answer with an error page in another encoding."""
+    iam = IamClient(FakeSession((502, "网关错误".encode("gbk"))), ApigSigner(KEY, SECRET))
+
+    with pytest.raises(ApiError):
         await iam.async_refresh(TokenSet("acc", "ref"))
 
 

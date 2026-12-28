@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Generator
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from google.protobuf.message import Message
@@ -17,11 +18,22 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.volvo_cars_cn.api.account import Vehicle
 from custom_components.volvo_cars_cn.api.auth import LoginResult, TokenSet
+from custom_components.volvo_cars_cn.api.capabilities import (
+    Capability,
+    VehicleCapabilities,
+)
 from custom_components.volvo_cars_cn.api.commands import CommandResult
 from custom_components.volvo_cars_cn.api.errors import AuthenticationError
-from custom_components.volvo_cars_cn.api.proto import exterior_pb2, fuel_pb2, pre_cleaning_pb2
+from custom_components.volvo_cars_cn.api.proto import (
+    engine_remote_start_pb2,
+    exterior_pb2,
+    fuel_pb2,
+    pre_cleaning_pb2,
+    timestamp_pb2,
+)
 from custom_components.volvo_cars_cn.api.services import DataSource
 from custom_components.volvo_cars_cn.api.streams import StreamState, StreamStats
+from custom_components.volvo_cars_cn.api.trips import Trip
 from custom_components.volvo_cars_cn.const import (
     CONF_PHONE,
     CONF_TOKENS,
@@ -114,6 +126,53 @@ def mock_grpc() -> Generator[MagicMock]:
         yield client
 
 
+@pytest.fixture
+def capabilities() -> dict[str, VehicleCapabilities]:
+    """The capability table, by VIN: every car can do everything.
+
+    Except unlocking at once: these cars go to "ready to unlock".
+    """
+    flags = VehicleCapabilities(
+        {
+            str(capability): capability is not Capability.DIRECT_UNLOCK
+            for capability in Capability
+        }
+    )
+    return {TEST_VIN: flags, TEST_VIN_2: flags}
+
+
+@pytest.fixture
+def mock_capabilities(
+    capabilities: dict[str, VehicleCapabilities],
+) -> Generator[AsyncMock]:
+    """The read of the capability table."""
+    with patch(
+        "custom_components.volvo_cars_cn.async_get_capabilities", return_value=capabilities
+    ) as mock:
+        yield mock
+
+
+# Made up: 12 km in 20 minutes with 0.9 L, ended 2026-01-01 08:00:00 UTC
+LAST_TRIP = Trip(
+    started_at=datetime(2026, 1, 1, 7, 40, tzinfo=UTC),
+    ended_at=datetime(2026, 1, 1, 8, 0, tzinfo=UTC),
+    distance_meters=12_000,
+    fuel_consumption_liters=0.9,
+    end_odometer_meters=45_678_900,
+    duration=timedelta(minutes=20),
+)
+
+
+@pytest.fixture
+def mock_trips() -> Generator[AsyncMock]:
+    """The read of the driving journal."""
+    with patch(
+        "custom_components.volvo_cars_cn.coordinator.async_get_last_trip",
+        return_value=LAST_TRIP,
+    ) as mock:
+        yield mock
+
+
 class FakeStream:
     """Stands in for StatusStream; tests push messages through it."""
 
@@ -185,6 +244,11 @@ def mock_commands() -> Generator[MagicMock]:
         "async_unlock",
         "async_pre_cleaning",
         "async_update_status",
+        "async_engine_start",
+        "async_engine_stop",
+        "async_windows",
+        "async_tailgate",
+        "async_honk_flash",
     ):
         setattr(commands, name, AsyncMock(return_value=result))
     with patch(
@@ -201,6 +265,8 @@ def mock_api(
     mock_grpc: MagicMock,
     mock_streams: StreamHub,
     mock_commands: MagicMock,
+    mock_capabilities: AsyncMock,
+    mock_trips: AsyncMock,
 ) -> StreamHub:
     """Everything the integration talks to."""
     return mock_streams
@@ -210,6 +276,11 @@ async def setup_integration(hass: HomeAssistant, entry: MockConfigEntry) -> None
     """Add the entry and set it up."""
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    # The first read of the driving journal runs in the background, next to the
+    # streams, which never end.
+    for _ in range(3):
+        await asyncio.sleep(0)
     await hass.async_block_till_done()
 
 
@@ -253,4 +324,20 @@ def pre_cleaning(status: int) -> pre_cleaning_pb2.GetPreCleaningResponse:
     """A pre-cleaning state response."""
     return pre_cleaning_pb2.GetPreCleaningResponse(
         vin=TEST_VIN, pre_cleaning=pre_cleaning_pb2.PreCleaning(running_status=status)
+    )
+
+
+def engine_remote_start(
+    status: int, error: int = 0, *, reported_at: int = 0, ending_at: int = 0
+) -> engine_remote_start_pb2.GetEngineRemoteStartResponse:
+    """A remote start state response; times are seconds of the car's clock."""
+    state = engine_remote_start_pb2.EngineRemoteStart(
+        timestamp=timestamp_pb2.Timestamp(seconds=reported_at),
+        running_status=status,
+        error=error,
+    )
+    if ending_at:
+        state.ending_at.seconds = ending_at
+    return engine_remote_start_pb2.GetEngineRemoteStartResponse(
+        vin=TEST_VIN, engine_remote_start=state
     )

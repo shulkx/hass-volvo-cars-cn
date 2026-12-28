@@ -1,8 +1,8 @@
 // Service intervals, fluid levels, tyre pressure and bulb warnings.
 //
-// Service: services.vehiclestates.health.HealthService/GetLatestHealth
-// (unary). The server also answers HealthService/GetHealth as a stream,
-// but the official app only uses GetLatestHealth.
+// Service: services.vehiclestates.health.HealthService/GetHealth
+// (server streaming). Older versions of the official app use the unary
+// GetLatestHealth, which takes the same messages.
 
 syntax = "proto3";
 
