@@ -33,17 +33,18 @@ async def test_diagnostics(
     message.id = "push-id"
     mock_api.push(DataSource.EXTERIOR, message)
     mock_api.push(DataSource.FUEL, fuel(40, 500))
-    # A location as it would arrive, to check coordinates are removed.
+    # A location as it would arrive, to check coordinates are removed. Negative,
+    # so that the check below cannot match a timestamp by chance.
     mock_api.get(DataSource.FUEL).on_message(
         DataSource.LOCATION,
-        location_pb2.LastKnownLocation(vin=TEST_VIN, longitude=1.5, latitude=2.5),
+        location_pb2.LastKnownLocation(vin=TEST_VIN, longitude=-123.25, latitude=-45.75),
     )
     await hass.async_block_till_done()
 
     result = await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
 
     dump = json.dumps(result)
-    for secret in (TEST_VIN, TEST_PHONE, "13800138000", "access", "global", "1.5", "2.5"):
+    for secret in (TEST_VIN, TEST_PHONE, "13800138000", "access", "global", "-123.25", "-45.75"):
         assert secret not in dump
     assert result["entry"]["data"] == {
         "phone": "**REDACTED**",
