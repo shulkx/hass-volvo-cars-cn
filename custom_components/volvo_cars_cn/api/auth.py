@@ -483,14 +483,24 @@ class IamClient:
             headers["authorization"] = f"Bearer {access_token}"
         headers = self._signer.sign(method, url, headers, body)
         try:
+            # Without redirects the tokens only go to this host.
             async with self._session.request(
-                method, url, headers=headers, data=body, timeout=REQUEST_TIMEOUT
+                method,
+                url,
+                headers=headers,
+                data=body,
+                timeout=REQUEST_TIMEOUT,
+                allow_redirects=False,
             ) as resp:
                 status = resp.status
                 error_header = resp.headers.get(_TOKEN_EXPIRED_HEADER)
-                text = await resp.text()
+                text = await resp.text(errors="replace")
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise CannotConnectError(f"Cannot reach the account API: {err!r}") from err
+            # The error may contain the URL and headers, and with them the
+            # tokens, so it must not get into a log, not even as the cause.
+            raise CannotConnectError(
+                f"Cannot reach the account API: {type(err).__name__}"
+            ) from None
 
         try:
             payload = json.loads(text) if text else None
