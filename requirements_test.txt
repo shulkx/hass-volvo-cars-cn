@@ -4,6 +4,9 @@
 # pytest, pytest-asyncio and pytest-cov. Its newest release targets Home
 # Assistant 2026.10.4; there is none for 2026.12 yet.
 pytest-homeassistant-custom-component==0.13.375
+# Its fixtures patch habluetooth.util.recover_adapter, which habluetooth 10
+# removed; it does not limit the version itself.
+habluetooth==9.0.0
 
 # The integration's requirements, pinned to what Home Assistant 2026.12.2
 # ships. grpcio-tools generates the protobuf code (script/gen_proto.py).
