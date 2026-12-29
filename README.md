@@ -1,19 +1,30 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/shulkx/hass-volvo-cars-cn/main/custom_components/volvo_cars_cn/brand/icon@2x.png" width="128" alt="Volvo Cars CN 图标">
+
 # Volvo Cars CN（沃尔沃汽车）
 
-[![Release](https://img.shields.io/github/v/release/shulkx/hass-volvo-cars-cn)](https://github.com/shulkx/hass-volvo-cars-cn/releases)
-[![CI](https://github.com/shulkx/hass-volvo-cars-cn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shulkx/hass-volvo-cars-cn/actions/workflows/ci.yml)
-[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
+国内版「沃尔沃汽车」App 的 Home Assistant 集成
+
+[![Release](https://img.shields.io/github/v/release/shulkx/hass-volvo-cars-cn?color=2b6a99)](https://github.com/shulkx/hass-volvo-cars-cn/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/shulkx/hass-volvo-cars-cn/ci.yml?branch=main&label=CI)](https://github.com/shulkx/hass-volvo-cars-cn/actions/workflows/ci.yml)
+[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5)](https://hacs.xyz/)
+
+</div>
 
 > Home Assistant integration for Volvo Cars China accounts (the 「沃尔沃汽车」 app). It works the way the official app does: live status over server-pushed streams, and commands that wait for the car's final result. **Early release, tested on one car so far.**
 
-国内版「沃尔沃汽车」App 车主用的 Home Assistant（HA）集成。装好后，车会变成 HA 里的一个设备：能看车门、车窗、油量或电量和停车位置，也能远程上锁、解锁、启动发动机或空调。
+装好后，车会变成 Home Assistant（HA）里的一个设备：能看车门、车窗、油量或电量和停车位置，也能远程上锁、解锁、启动发动机或空调。
 
 - **状态实时**：和官方 App 一样接收服务端推送，车一上报，HA 通常 1 秒内就更新。
 - **指令可靠**：一直等到车给出最终结果，失败时说明原因，例如「有车门开着」。
 
-<!-- 发版时更新下面这一段 -->
+![设备页上的控制和传感器，图中是示例数据](docs/images/device.png)
+
+<p align="center"><sub>燃油车的设备页，图中是示例数据，排成了三列</sub></p>
+
 > [!NOTE]
-> 早期版本。鸣笛、车窗和打开尾门的控制，以及插混和纯电车的全部功能（电量、充电、远程空调），都还没有在实车上验证过，遇到问题请[反馈](https://github.com/shulkx/hass-volvo-cars-cn/issues)。
+> 早期版本，有些车型和功能还没有在实车上验证过，见[支持的车辆](#支持的车辆)。
 
 ## 能用来做什么
 
@@ -25,16 +36,22 @@
 
 ## 支持的车辆
 
-- 能在「沃尔沃汽车」App 里远程控制的车。
-- 目前只在一辆使用 Sensus 车机的燃油车上验证过，其他车型不保证能用。
-- 插混和纯电车：电量、充电和远程空调按官方 App 的做法写成，很需要车主帮忙验证。充电上限、充电定时和空调定时还不支持。
-- 吉利平台的车型用的是另一套后台，暂不支持。
+能在「沃尔沃汽车」App 里远程控制的车，吉利平台的除外。
 
-用在其他车型上，不管成不成功，都欢迎[提 issue](https://github.com/shulkx/hass-volvo-cars-cn/issues) 告诉我们车型和年款。
+<!-- 有新的验证结果时更新这张表 -->
+
+| 车辆 | 验证情况 |
+|---|---|
+| 燃油车，Sensus 车机 | 在一辆车上验证过。鸣笛、车窗控制和打开尾门还没有试过 |
+| 其他燃油车 | 还没有车主反馈 |
+| 插混和纯电车 | 还没有车主反馈。电量、充电和远程空调按官方 App 的做法写成；充电上限、充电定时和空调定时还不支持 |
+| 吉利平台的车型 | 暂不支持，用的是另一套后台 |
+
+不管成不成功，都欢迎[反馈你的车型](https://github.com/shulkx/hass-volvo-cars-cn/issues/new?template=vehicle_report.yml)，尤其是插混和纯电车。
 
 ## 准备
 
-- Home Assistant 2026.12.2 或更新的版本。
+- Home Assistant 2026.10.0 或更新的版本。
 - 「沃尔沃汽车」App 账号的手机号和密码，账号下已经绑定了车。
 - **一个账号只能有一个 App 会话**：在 HA 里登录，这个账号的手机 App 会下线；在手机上重新登录，HA 会下线。
   - 如果车主和家人各有账号，并且都绑定了这辆车，可以让 HA 用其中一个，手机用另一个，互不影响。
@@ -246,7 +263,7 @@ actions:
 - **门锁、车门的状态和实际不一样**：多半是在车上直接操作过，车还没上报。看「车辆上报时间」就知道状态是什么时候的，按「刷新车辆状态」让车再上报一次。
 - **指令失败**：HA 会显示车给的原因，例如「车辆离线」「无法上锁：有车门开着」「车没锁，不能远程启动」。
 - **开着车门上锁**：有的车会锁上其他车门并设防（后视镜折叠、灯闪），但仍然报告「未上锁」，HA 提示「车没能上锁」。这时碰开着的车门会触发报警。先关好车门、尾门和引擎盖再锁。
-- **以上都不是**：请[提 issue](https://github.com/shulkx/hass-volvo-cars-cn/issues)，附上诊断信息：「设置 → 设备与服务 → Volvo Cars CN」，在配置条目的菜单里选「下载诊断信息」。手机号、令牌、VIN 和位置已经自动隐去。
+- **以上都不是**：请[报告问题](https://github.com/shulkx/hass-volvo-cars-cn/issues/new?template=bug_report.yml)，附上诊断信息：「设置 → 设备与服务 → Volvo Cars CN」，在配置条目的菜单里选「下载诊断信息」。手机号、令牌、VIN 和位置已经自动隐去。
 
 ## 删除
 
