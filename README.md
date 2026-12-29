@@ -58,14 +58,24 @@
 
 ## 安装
 
-### 用 HACS 安装（推荐）
+### 从 Marketplace 或 HACS 安装（推荐）
 
-[![在 HACS 中打开](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=shulkx&repository=hass-volvo-cars-cn&category=integration)
+Home Assistant 从 2026.11 起自带 Marketplace，接替了 HACS；2026.10 还是用 HACS。两种都能用这个按钮打开：
 
-1. 点上面的按钮，把仓库添加到 HACS。按钮打不开的话，手动添加：
-   1. 在 HACS 右上角的菜单里选「自定义存储库」。
-   2. 存储库填 `https://github.com/shulkx/hass-volvo-cars-cn`，类别选「集成」，点「添加」。
-2. 在 HACS 里打开「Volvo Cars CN」，点「下载」。
+[![在 Home Assistant 中打开](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=shulkx&repository=hass-volvo-cars-cn&category=integration)
+
+**Marketplace（2026.11 或更新的版本）**
+
+1. 点上面的按钮，按提示添加仓库。还没连接过 GitHub 的话，要先连接，再点一次按钮。
+   - 按钮打不开的话，打开「设置 → Marketplace」，点右上角的「从链接添加」，填 `https://github.com/shulkx/hass-volvo-cars-cn`。
+2. 打开「Volvo Cars CN」，点「安装」。
+3. 装好后一般会直接打开添加集成的页面。如果提示要重启，先重启 Home Assistant。
+
+**HACS（2026.10）**
+
+1. 点上面的按钮，把仓库添加到 HACS。
+   - 按钮打不开的话，在 HACS 右上角的菜单里选「自定义存储库」，存储库填 `https://github.com/shulkx/hass-volvo-cars-cn`，类别选「集成」，点「添加」。
+2. 打开「Volvo Cars CN」，点「下载」。
 3. 重启 Home Assistant。
 
 ### 手动安装
@@ -268,7 +278,10 @@ actions:
 ## 删除
 
 1. 打开「设置 → 设备与服务 → Volvo Cars CN」，在配置条目的菜单里选「删除」。这个账号下的设备和实体会一起删除。
-2. 用 HACS 安装的，在 HACS 里找到「Volvo Cars CN」，选「删除」；手动安装的，删掉 `custom_components/volvo_cars_cn` 目录。
+2. 删掉集成的文件：
+   - 从 Marketplace 安装的，在里面打开「Volvo Cars CN」，在右上角的菜单里选「卸载」。
+   - 从 HACS 安装的，在里面找到「Volvo Cars CN」，选「删除」。
+   - 手动安装的，删掉 `custom_components/volvo_cars_cn` 目录。
 3. 重启 Home Assistant。
 
 如果手机 App 之前被顶下线了，在手机上重新登录即可。
