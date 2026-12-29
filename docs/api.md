@@ -10,7 +10,7 @@
 |---|---|---|
 | 账号登录、刷新令牌、车辆列表 | `apigateway.digitalvolvo.com` | HTTPS REST |
 | 车辆状态与车控指令 | `cepmobtoken.prod.c3.volvocars.com.cn:443` | gRPC（HTTP/2） |
-| 车辆位置、行车日志 | `cepmobtoken.lbs.prod.c3.volvocars.com.cn:443` | gRPC 与 HTTPS REST |
+| 车辆位置、行车日志，以及天气、空调定时、充电设置、发送目的地（见「其他服务」） | `cepmobtoken.lbs.prod.c3.volvocars.com.cn:443` | gRPC 与 HTTPS REST |
 | 云端配置 | `cnepmob.volvocars.com` | 不要用：按请求来源 IP 返回区域，从国内服务器请求会拿到韩国、美国区的地址 |
 
 ## 鉴权与会话
@@ -121,16 +121,33 @@
 - 平均电耗和油耗一样分三种：手动清零后、上次行程（自动）、上次充电后，各看一个能力标志，见「能力表」。
 - 定义里还有：充电类型 17（1 无 / 2 交流 / 3 直流 / 4 无线）、充电电压 18、充电桩供电状态 26、总能耗 14–16 及其分项 20–25、到目标里程和最低电量的分钟数 9 和 19。App 不用。
 
-国内没有部署（返回 gRPC 12，消息 `RNF`）：
+### 其他服务
 
-- `chronos.services.v1.ParkingClimateTimerService`
-- `weather.WeatherService`
-- `senpai.SenpaiService/SendPoi`
+集成目前都不用下面这些服务。
 
-返回空数据：
+状态主机上的，实测车辆返回空数据：
 
 - `ota_mobcache.OtaDiscoveryService/GetSoftwareInfo`
 - `ota_mobcache.SchedulerService/GetSchedule`
+
+位置主机上的（官方 App 的做法）：
+
+| 服务 | 用途 | 验证情况 |
+|---|---|---|
+| `weather.WeatherService/GetWeatherReport` | 天气 | 官方 App 在国内能收到回包 |
+| `chronos.services.v1.ParkingClimateTimerService` | 空调定时 | 官方 App 在国内能收到回包（`GetTimers`） |
+| `senpai.SenpaiService/SendPoi` | 把目的地发到车机导航 | 国内有这个服务，没有实际发送过 |
+| `chronos.services.v1.TargetSocService` | 充电上限 | 没有实测 |
+| `chronos.services.v1.AmpLimitService` | 充电电流限制 | 没有实测 |
+| `chronos.services.v1.ChargeLocationService` | 充电地点 | 没有实测 |
+| `chronos.services.v2.GlobalChargeTimerService` | 充电定时 | 没有实测 |
+
+- 前三个发到状态主机会返回 gRPC 12（消息 `RNF`）。这是发错了主机，不是国内没有部署。
+- `SendPoi` 按官方 App 的定义整理：
+  - 请求是 `{1: {1: ID, 2: VIN}, 2: {1: 纬度（double）, 2: 经度（double）, 3: 名称}}`；
+  - 回包是服务端流 `{1: ID, 2: VIN, 3: 状态, 4: 状态文字, 5: 时间戳}`；
+  - 能力表里 `supportsSendNavigationDestination` 为 true 的车才有这个功能；
+  - 坐标用 GCJ-02 还是 WGS-84，还没有确认。
 
 ## 车控指令
 
@@ -290,5 +307,5 @@ App 运行时从云端配置的 `c3Lbs.url` 取这个地址。但云端配置按
 | 0 OK，流存活 120 秒后结束 | 状态流的正常结束 | 立刻重开 |
 | 1 CANCELLED，消息 `RST_STREAM closed stream. HTTP/2 error code: INTERNAL_ERROR` | 网关重置了这条流（实测在第 46 秒出现过一次） | 稍等后重开。官方 App 对 CANCELLED 不重开，我们要重开 |
 | 9 FAILED_PRECONDITION | 车辆不支持这个功能 | 不再重试，隐藏或禁用对应实体 |
-| 12 UNIMPLEMENTED（`RNF`） | 国内没有部署 | 不再重试 |
+| 12 UNIMPLEMENTED（`RNF`） | 这台主机上没有这个方法：可能发错了主机，也可能国内没有部署 | 不再重试 |
 | 16 UNAUTHENTICATED | 令牌失效 | 官方 App 不处理这个状态（下次调用前令牌快过期了才刷新）。集成会刷新一次令牌再重连，刷新后仍被拒才要求重新登录 |
