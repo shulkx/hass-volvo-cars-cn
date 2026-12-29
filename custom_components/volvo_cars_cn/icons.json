@@ -30,6 +30,30 @@
     "sensor": {
       "fuel_amount": { "default": "mdi:gas-station" },
       "distance_to_empty": { "default": "mdi:map-marker-distance" },
+      "electric_range": { "default": "mdi:map-marker-distance" },
+      "charging_status": {
+        "default": "mdi:ev-station",
+        "state": {
+          "not_plugged_in": "mdi:power-plug-off-outline",
+          "scheduled": "mdi:battery-clock-outline",
+          "done": "mdi:battery-check",
+          "interrupted": "mdi:alert-circle-outline"
+        }
+      },
+      "charging_end_time": { "default": "mdi:battery-clock-outline" },
+      "average_electric_consumption": { "default": "mdi:car-electric" },
+      "average_electric_consumption_automatic": { "default": "mdi:car-electric" },
+      "average_electric_consumption_since_charge": { "default": "mdi:car-electric" },
+      "parking_climate_status": {
+        "default": "mdi:alert-circle-outline",
+        "state": {
+          "running": "mdi:fan",
+          "starting": "mdi:fan",
+          "off": "mdi:fan-off",
+          "not_needed": "mdi:thermometer-check"
+        }
+      },
+      "parking_climate_end_time": { "default": "mdi:timer-outline" },
       "pre_cleaning_status": {
         "default": "mdi:air-purifier",
         "state": {
@@ -82,6 +106,10 @@
       "engine_remote_start": {
         "default": "mdi:engine",
         "state": { "off": "mdi:engine-off" }
+      },
+      "parking_climate": {
+        "default": "mdi:fan",
+        "state": { "off": "mdi:fan-off" }
       }
     }
   }

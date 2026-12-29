@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+import math
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -15,8 +16,11 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    PERCENTAGE,
     EntityCategory,
+    UnitOfEnergyDistance,
     UnitOfLength,
+    UnitOfPower,
     UnitOfPressure,
     UnitOfSpeed,
     UnitOfTime,
@@ -29,11 +33,18 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import VolvoConfigEntry
 from .api.capabilities import Capability
-from .api.errors import ENGINE_START_ERROR_KEYS, engine_start_error_key
+from .api.errors import (
+    ENGINE_START_ERROR_KEYS,
+    PARKING_CLIMATE_ERROR_KEYS,
+    engine_start_error_key,
+    parking_climate_error_key,
+)
 from .api.proto import (
     availability_pb2,
+    battery_pb2,
     engine_remote_start_pb2,
     health_pb2,
+    parking_climatization_pb2,
     pre_cleaning_pb2,
     timestamp_pb2,
 )
@@ -63,6 +74,31 @@ ENGINE_ACTIVE_STATES = {
     EngineStatus.RUNNING_STATUS_RUNNING: "running",
     EngineStatus.RUNNING_STATUS_STARTING: "starting",
     EngineStatus.RUNNING_STATUS_STOPPING: "stopping",
+}
+
+ParkingClimatization = parking_climatization_pb2.ParkingClimatization
+ClimateStatus = ParkingClimatization.RunningStatus
+
+CLIMATE_ACTIVE_STATES = {
+    ClimateStatus.RUNNING_STATUS_ON: "running",
+    ClimateStatus.RUNNING_STATUS_PENDING: "starting",
+}
+
+Battery = battery_pb2.Battery
+ChargingStatus = Battery.ChargingStatus
+ConnectionStatus = Battery.ChargerConnectionStatus
+
+# While the charger is connected. The official app does not tell the two states
+# of smart charging apart from an unknown one.
+CHARGING_STATES = {
+    ChargingStatus.CHARGING_STATUS_CHARGING: "charging",
+    ChargingStatus.CHARGING_STATUS_SMART_CHARGING: "smart_charging",
+    ChargingStatus.CHARGING_STATUS_SMART_CHARGING_PAUSED: "smart_charging_paused",
+    ChargingStatus.CHARGING_STATUS_SCHEDULED: "scheduled",
+    ChargingStatus.CHARGING_STATUS_IDLE: "plugged_in",
+    ChargingStatus.CHARGING_STATUS_DONE: "done",
+    ChargingStatus.CHARGING_STATUS_DISCHARGING: "discharging",
+    ChargingStatus.CHARGING_STATUS_ERROR: "interrupted",
 }
 
 Availability = availability_pb2.Availability
@@ -120,33 +156,37 @@ class VolvoSensorEntityDescription(VolvoEntityDescription, SensorEntityDescripti
     value_fn: Callable[[Any], StateType | datetime]
 
 
+def _ending_at(state: Any) -> datetime | None:
+    """The end the car expects for a function that runs for a set time."""
+    return _to_datetime(state.ending_at) if state.HasField("ending_at") else None
+
+
 def end_time_description(
     key: str,
     source: DataSource,
     is_active: Callable[[Any], bool],
     capabilities: tuple[Capability, ...] = (),
+    *,
+    end_fn: Callable[[Any], datetime | None] = _ending_at,
+    reported_fn: Callable[[Any], bool] | None = None,
 ) -> VolvoSensorEntityDescription:
     """Describe the end time sensor of a function that runs for a set time.
 
     The state of such a function (air purification, engine remote start,
-    parking climate) has an ``ending_at`` field. The sensor shows it while
-    ``is_active`` says the function runs, and is unknown otherwise, so it
-    never shows the end of an earlier run. Each function gets its own sensor,
-    named after the function by its translation key.
+    remote climate) has an ``ending_at`` field; ``end_fn`` reads the end if
+    there is more to it. The sensor shows it while ``is_active`` says the
+    function runs, and is unknown otherwise, so it never shows the end of an
+    earlier run. Each function gets its own sensor, named after the function
+    by its translation key.
     """
-
-    def value(state: Any) -> datetime | None:
-        if not is_active(state) or not state.HasField("ending_at"):
-            return None
-        return _to_datetime(state.ending_at)
-
     return VolvoSensorEntityDescription(
         key=f"{key}_end_time",
         translation_key=f"{key}_end_time",
         source=source,
         capabilities=capabilities,
+        reported_fn=reported_fn,
         device_class=SensorDeviceClass.TIMESTAMP,
-        value_fn=value,
+        value_fn=lambda state: end_fn(state) if is_active(state) else None,
     )
 
 
@@ -192,6 +232,58 @@ def _engine_remote_start_status(state: EngineRemoteStart) -> str:
     return engine_start_error_key(state.error) or "off"
 
 
+def _parking_climate_status(state: ParkingClimatization) -> str:
+    """Running, starting, off, or why it did not start or stopped early.
+
+    The reason stays until the car reports the next start, like the one of a
+    failed remote start.
+    """
+    if (active := CLIMATE_ACTIVE_STATES.get(state.running_status)) is not None:
+        return active
+    return parking_climate_error_key(state.errors) or "off"
+
+
+def _parking_climate_end(state: ParkingClimatization) -> datetime | None:
+    """The end of the run, or the time it was reported plus the minutes left.
+
+    The official app only uses the minutes left. A car without a time limit
+    reports neither.
+    """
+    if (end := _ending_at(state)) is not None:
+        return end
+    if state.runtime_left_minutes <= 0 or not state.HasField("timestamp"):
+        return None
+    return _to_datetime(state.timestamp) + timedelta(minutes=state.runtime_left_minutes)
+
+
+def _charging_status(battery: Battery) -> str | None:
+    """What the battery does, or that no charger is connected, as in the app."""
+    match battery.charger_connection_status:
+        case ConnectionStatus.CHARGER_CONNECTION_STATUS_CONNECTED:
+            return CHARGING_STATES.get(battery.charging_status)
+        case ConnectionStatus.CHARGER_CONNECTION_STATUS_DISCONNECTED:
+            return "not_plugged_in"
+        case ConnectionStatus.CHARGER_CONNECTION_STATUS_FAULT:
+            return "interrupted"
+    return None
+
+
+def _charging_end(battery: Battery) -> datetime | None:
+    """When charging is expected to be done; only while the car charges.
+
+    The app adds the minutes left to the current time. Here they count from the
+    car's report, so the end does not move until the car reports again.
+    """
+    minutes = battery.estimated_charging_time_to_full_minutes
+    if (
+        _charging_status(battery) != "charging"
+        or not minutes
+        or not battery.HasField("timestamp")
+    ):
+        return None
+    return _to_datetime(battery.timestamp) + timedelta(minutes=minutes)
+
+
 def _connection_state(availability: Availability) -> str | None:
     status = availability.availability_status
     if status == Availability.AvailabilityStatus.AVAILABILITY_STATUS_AVAILABLE:
@@ -226,6 +318,53 @@ def _reported(field: str) -> Callable[[Any], bool]:
     return lambda state: bool(getattr(state, field))
 
 
+def _battery_number(
+    key: str,
+    field: str,
+    *capabilities: Capability,
+    minimum: float = -math.inf,
+    **kwargs: Any,
+) -> VolvoSensorEntityDescription:
+    """Describe a number of the traction battery.
+
+    Unlike other sources, it tells a missing value from 0. So 0 counts, as in
+    the official app: a plug-in hybrid can have no electric range for days.
+    """
+    return VolvoSensorEntityDescription(
+        key=key,
+        translation_key=key,
+        source=DataSource.BATTERY,
+        capabilities=(Capability.TRACTION_BATTERY, *capabilities),
+        value_fn=lambda battery: (
+            round(value, 2)
+            if battery.HasField(field) and (value := getattr(battery, field)) >= minimum
+            else None
+        ),
+        state_class=SensorStateClass.MEASUREMENT,
+        **kwargs,
+    )
+
+
+def _reported_field(field: str) -> Callable[[Any], bool]:
+    """For values of the traction battery that only some cars report."""
+    return lambda battery: bool(battery.HasField(field))
+
+
+def _electric_consumption(
+    key: str, field: str, capability: Capability
+) -> VolvoSensorEntityDescription:
+    return _battery_number(
+        key,
+        field,
+        capability,
+        # The official app shows no negative consumption either
+        minimum=0,
+        device_class=SensorDeviceClass.ENERGY_DISTANCE,
+        native_unit_of_measurement=UnitOfEnergyDistance.KILO_WATT_HOUR_PER_100_KM,
+        suggested_display_precision=1,
+    )
+
+
 def _until_service(field: str) -> Callable[[Any], StateType]:
     """Time or distance left until service; 0 only counts once service is due."""
 
@@ -258,6 +397,7 @@ SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
         "fuel_amount",
         DataSource.FUEL,
         "fuel_amount_liters",
+        capabilities=(Capability.FUEL_TANK,),
         device_class=SensorDeviceClass.VOLUME_STORAGE,
         native_unit_of_measurement=UnitOfVolume.LITERS,
         state_class=SensorStateClass.MEASUREMENT,
@@ -267,13 +407,96 @@ SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
         key="distance_to_empty",
         translation_key="distance_to_empty",
         source=DataSource.FUEL,
-        capabilities=(Capability.FUEL_RANGE,),
+        capabilities=(Capability.FUEL_TANK, Capability.FUEL_RANGE),
         device_class=SensorDeviceClass.DISTANCE,
         native_unit_of_measurement=UnitOfLength.KILOMETERS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         # The official app shows no range for 0 either
         value_fn=lambda fuel: fuel.distance_to_empty_km or None,
+    ),
+    _battery_number(
+        "battery_level",
+        "battery_charge_level_percentage",
+        reported_fn=_reported_field("battery_charge_level_percentage"),
+        device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=0,
+    ),
+    _battery_number(
+        "electric_range",
+        "estimated_distance_to_empty_km",
+        Capability.ELECTRIC_RANGE,
+        reported_fn=_reported_field("estimated_distance_to_empty_km"),
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        suggested_display_precision=0,
+    ),
+    VolvoSensorEntityDescription(
+        key="charging_status",
+        translation_key="charging_status",
+        source=DataSource.BATTERY,
+        capabilities=(Capability.TRACTION_BATTERY,),
+        reported_fn=lambda battery: _charging_status(battery) is not None,
+        device_class=SensorDeviceClass.ENUM,
+        options=["not_plugged_in", *CHARGING_STATES.values()],
+        value_fn=_charging_status,
+    ),
+    VolvoSensorEntityDescription(
+        key="charging_end_time",
+        translation_key="charging_end_time",
+        source=DataSource.BATTERY,
+        capabilities=(Capability.TRACTION_BATTERY,),
+        reported_fn=_reported_field("estimated_charging_time_to_full_minutes"),
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=_charging_end,
+    ),
+    # The official app receives the power but does not show it
+    _battery_number(
+        "charging_power",
+        "charging_power_watts",
+        reported_fn=_reported_field("charging_power_watts"),
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
+        suggested_display_precision=1,
+    ),
+    _electric_consumption(
+        "average_electric_consumption",
+        "average_energy_consumption_kwh_per_100_km",
+        Capability.AVERAGE_ELECTRIC_CONSUMPTION,
+    ),
+    _electric_consumption(
+        "average_electric_consumption_automatic",
+        "average_energy_consumption_kwh_per_100_km_automatic",
+        Capability.AVERAGE_ELECTRIC_CONSUMPTION_LAST_TRIP,
+    ),
+    _electric_consumption(
+        "average_electric_consumption_since_charge",
+        "average_energy_consumption_kwh_per_100_km_since_charge",
+        Capability.AVERAGE_ELECTRIC_CONSUMPTION_SINCE_CHARGE,
+    ),
+    VolvoSensorEntityDescription(
+        key="parking_climate_status",
+        translation_key="parking_climate_status",
+        source=DataSource.PARKING_CLIMATE,
+        capabilities=(Capability.PARKING_CLIMATE,),
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            *CLIMATE_ACTIVE_STATES.values(),
+            "off",
+            *PARKING_CLIMATE_ERROR_KEYS.values(),
+            "other",
+        ],
+        value_fn=_parking_climate_status,
+    ),
+    end_time_description(
+        "parking_climate",
+        DataSource.PARKING_CLIMATE,
+        lambda state: state.running_status == ClimateStatus.RUNNING_STATUS_ON,
+        (Capability.PARKING_CLIMATE,),
+        end_fn=_parking_climate_end,
+        reported_fn=lambda state: _parking_climate_end(state) is not None,
     ),
     VolvoSensorEntityDescription(
         key="pre_cleaning_status",
@@ -309,7 +532,7 @@ SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
         "average_fuel_consumption",
         DataSource.FUEL,
         "average_fuel_consumption_liters_per_100_km",
-        capabilities=(Capability.AVERAGE_FUEL_CONSUMPTION,),
+        capabilities=(Capability.FUEL_TANK, Capability.AVERAGE_FUEL_CONSUMPTION),
         native_unit_of_measurement=LITERS_PER_100_KM,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
@@ -318,6 +541,7 @@ SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
         "average_fuel_consumption_automatic",
         DataSource.FUEL,
         "average_fuel_consumption_liters_per_100_km_automatic",
+        capabilities=(Capability.FUEL_TANK,),
         reported_fn=_reported("average_fuel_consumption_liters_per_100_km_automatic"),
         native_unit_of_measurement=LITERS_PER_100_KM,
         state_class=SensorStateClass.MEASUREMENT,

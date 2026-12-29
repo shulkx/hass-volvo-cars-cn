@@ -25,9 +25,11 @@ from custom_components.volvo_cars_cn.api.capabilities import (
 from custom_components.volvo_cars_cn.api.commands import CommandResult
 from custom_components.volvo_cars_cn.api.errors import AuthenticationError
 from custom_components.volvo_cars_cn.api.proto import (
+    battery_pb2,
     engine_remote_start_pb2,
     exterior_pb2,
     fuel_pb2,
+    parking_climatization_pb2,
     pre_cleaning_pb2,
     timestamp_pb2,
 )
@@ -130,7 +132,8 @@ def mock_grpc() -> Generator[MagicMock]:
 def capabilities() -> dict[str, VehicleCapabilities]:
     """The capability table, by VIN: every car can do everything.
 
-    Except unlocking at once: these cars go to "ready to unlock".
+    Except unlocking at once: these cars go to "ready to unlock". They have
+    both a fuel tank and a traction battery, like a plug-in hybrid.
     """
     flags = VehicleCapabilities(
         {
@@ -250,6 +253,8 @@ def mock_commands() -> Generator[MagicMock]:
         "async_update_status",
         "async_engine_start",
         "async_engine_stop",
+        "async_parking_climate_start",
+        "async_parking_climate_stop",
         "async_windows",
         "async_tailgate",
         "async_honk_flash",
@@ -344,4 +349,31 @@ def engine_remote_start(
         state.ending_at.seconds = ending_at
     return engine_remote_start_pb2.GetEngineRemoteStartResponse(
         vin=TEST_VIN, engine_remote_start=state
+    )
+
+
+def battery(*, reported_at: int = 0, **fields: float) -> battery_pb2.GetBatteryResponse:
+    """A traction battery state response; a field that is not given is missing."""
+    return battery_pb2.GetBatteryResponse(
+        vin=TEST_VIN,
+        battery=battery_pb2.Battery(
+            timestamp=timestamp_pb2.Timestamp(seconds=reported_at), **fields
+        ),
+    )
+
+
+def parking_climate(
+    status: int, *errors: int, reported_at: int = 0, ending_at: int = 0, **fields: float
+) -> parking_climatization_pb2.GetParkingClimatizationResponse:
+    """A remote climate state response; times are seconds of the car's clock."""
+    state = parking_climatization_pb2.ParkingClimatization(
+        timestamp=timestamp_pb2.Timestamp(seconds=reported_at),
+        running_status=status,
+        errors=errors,
+        **fields,
+    )
+    if ending_at:
+        state.ending_at.seconds = ending_at
+    return parking_climatization_pb2.GetParkingClimatizationResponse(
+        vin=TEST_VIN, parking_climatization=state
     )

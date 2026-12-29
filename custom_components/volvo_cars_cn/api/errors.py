@@ -6,12 +6,15 @@ to HomeAssistantError, ConfigEntryAuthFailed and friends.
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from google.protobuf.message import Message
 
-from .proto import engine_remote_start_pb2, invocation_pb2
+from .proto import engine_remote_start_pb2, invocation_pb2, parking_climatization_pb2
 
 Status = invocation_pb2.Status
 EngineStartError = engine_remote_start_pb2.EngineRemoteStart.ErrorType
+ParkingClimateError = parking_climatization_pb2.ParkingClimatization.ErrorType
 
 
 class VolvoError(Exception):
@@ -132,6 +135,30 @@ ENGINE_START_ERROR_KEYS: dict[int, str] = {
 def engine_start_error_key(error: int) -> str | None:
     """Name of the reason; None without an error, "other" for one not known here."""
     return ENGINE_START_ERROR_KEYS.get(error, "other") if error else None
+
+
+# Why the climate control did not start or stopped early, from its state. The
+# car can report several reasons; the first of this order counts, as in the
+# official app.
+PARKING_CLIMATE_ERROR_KEYS: dict[int, str] = {
+    ParkingClimateError.ERROR_TYPE_FUEL_LOW: "low_fuel",
+    ParkingClimateError.ERROR_TYPE_BATTERY_LOW: "low_battery",
+    ParkingClimateError.ERROR_TYPE_NOT_CONNECTED_TO_POWER: "not_plugged_in",
+    ParkingClimateError.ERROR_TYPE_SERVICE_REQUIRED: "service_required",
+    ParkingClimateError.ERROR_TYPE_PERSISTENT_ERROR_DETECTED: "fault",
+    ParkingClimateError.ERROR_TYPE_TEMPORARILY_NOT_AVAILABLE: "temporarily_unavailable",
+    ParkingClimateError.ERROR_TYPE_REACHED_MAX_RUNTIME: "max_runtime",
+    ParkingClimateError.ERROR_TYPE_NO_START_NEEDED: "not_needed",
+}
+
+
+def parking_climate_error_key(errors: Collection[int]) -> str | None:
+    """Name of the main reason; None without an error, "other" if none is known here."""
+    if not errors:
+        return None
+    return next(
+        (key for error, key in PARKING_CLIMATE_ERROR_KEYS.items() if error in errors), "other"
+    )
 
 
 class CommandError(VolvoError):

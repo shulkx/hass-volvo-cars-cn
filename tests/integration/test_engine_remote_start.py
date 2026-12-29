@@ -75,7 +75,7 @@ SOURCE = DataSource.ENGINE_REMOTE_START
 def short_report_timeout() -> Generator[None]:
     """Do not wait long for a report that never comes."""
     with patch(
-        "custom_components.volvo_cars_cn.switch.ENGINE_START_REPORT_TIMEOUT", 0.05
+        "custom_components.volvo_cars_cn.switch.START_REPORT_TIMEOUT", 0.05
     ):
         yield
 
@@ -282,7 +282,7 @@ async def test_stop_right_after_a_refused_start(
 ) -> None:
     """The start's error does not end the transition of a later stop."""
     with patch(
-        "custom_components.volvo_cars_cn.switch.ENGINE_START_REPORT_TIMEOUT", 5
+        "custom_components.volvo_cars_cn.switch.START_REPORT_TIMEOUT", 5
     ):
         start = hass.async_create_task(_call(hass, SERVICE_TURN_ON))
         while not mock_commands.async_engine_start.await_count:
@@ -408,7 +408,7 @@ async def test_not_confirmed(
     """Without any report the switch falls back after 120 s."""
     # The frozen clock also stops the wait for a report
     with patch(
-        "custom_components.volvo_cars_cn.switch.ENGINE_START_REPORT_TIMEOUT", 0
+        "custom_components.volvo_cars_cn.switch.START_REPORT_TIMEOUT", 0
     ):
         await _call(hass, SERVICE_TURN_ON)
     assert _state(hass, SWITCH) == STATE_ON

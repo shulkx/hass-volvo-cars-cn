@@ -22,9 +22,13 @@ from custom_components.volvo_cars_cn.api.errors import (
     CommandTimeoutError,
     NotSupportedError,
     engine_start_error_key,
+    parking_climate_error_key,
 )
 from custom_components.volvo_cars_cn.api.proto import invocation_pb2 as inv
 from custom_components.volvo_cars_cn.api.proto.engine_remote_start_pb2 import EngineRemoteStart
+from custom_components.volvo_cars_cn.api.proto.parking_climatization_pb2 import (
+    ParkingClimatization,
+)
 from custom_components.volvo_cars_cn.api.services import Invocation
 
 from .fakes import HANG, TEST_VIN, FakeCall, FakeClient, rpc_error
@@ -385,6 +389,7 @@ async def test_closing_the_client_ends_the_command() -> None:
         ("async_honk_flash", Invocation.HONK_FLASH, lambda r: r.honk_flash_type == inv.HONK_AND_FLASH),
         ("async_update_status", Invocation.UPDATE_STATUS, lambda r: True),
         ("async_engine_stop", Invocation.ENGINE_START, lambda r: not r.start),
+        ("async_parking_climate_stop", Invocation.CLIMATIZATION_STOP, lambda r: True),
     ],
 )
 async def test_command_requests(action, method, check) -> None:
@@ -419,6 +424,54 @@ async def test_command_requests_with_arguments() -> None:
     assert requests[5].honk_flash_type == inv.FLASH
 
 
+CLIMATE_SETTINGS = (
+    "front_left_seat",
+    "front_right_seat",
+    "rear_left_seat",
+    "rear_right_seat",
+    "steering_wheel",
+)
+
+
+@pytest.mark.parametrize(
+    ("state", "temperature", "heating"),
+    [
+        (
+            ParkingClimatization(
+                requested_compartment_temperature_celsius=22.5,
+                requested_front_left_seat=ParkingClimatization.HEATING_INTENSITY_HIGH,
+                requested_front_right_seat=ParkingClimatization.HEATING_INTENSITY_LOW,
+                requested_rear_left_seat=ParkingClimatization.HEATING_INTENSITY_OFF,
+                requested_steering_wheel_heating=ParkingClimatization.HEATING_INTENSITY_MEDIUM,
+            ),
+            22.5,
+            [inv.LEVEL3, inv.LEVEL1, inv.OFF, 0, inv.LEVEL2],
+        ),
+        # Reports its state, but no settings: sent back as they are
+        (
+            ParkingClimatization(running_status=ParkingClimatization.RUNNING_STATUS_OFF),
+            0,
+            [0] * 5,
+        ),
+        # Nothing reported yet
+        (ParkingClimatization(), 20, [inv.OFF] * 5),
+    ],
+)
+async def test_climate_starts_with_the_settings_of_the_car(state, temperature, heating) -> None:
+    client = FakeClient([FakeCall([status(S.SUCCESS)])])
+
+    await VehicleCommands(client, TEST_VIN).async_parking_climate_start(state)
+
+    method, request, _ = client.opened[0]
+    assert method is Invocation.CLIMATIZATION_START
+    assert (request.start, request.request.vin) == (True, TEST_VIN)
+    assert request.compartment_temperature_celsius == temperature
+    assert [getattr(request, name) for name in CLIMATE_SETTINGS] == heating
+    # Sent even if 0, like the official app does
+    for name in ("compartment_temperature_celsius", *CLIMATE_SETTINGS):
+        assert request.HasField(name), name
+
+
 def test_status_name_without_status() -> None:
     assert CommandError("no status").status_name is None
     assert CommandError("odd", status=99).status_name == "99"
@@ -431,3 +484,19 @@ def test_every_engine_start_error_has_a_reason() -> None:
     assert keys[0] is None
     assert len(set(keys)) == len(errors)
     assert engine_start_error_key(99) == "other"
+
+
+def test_main_parking_climate_error() -> None:
+    """Each error has its own key; of several, the most important one counts."""
+    errors = [error for error in ParkingClimatization.ErrorType.values() if error]
+    assert parking_climate_error_key([]) is None
+    assert len({parking_climate_error_key([error]) for error in errors}) == len(errors)
+    assert "other" not in {parking_climate_error_key([error]) for error in errors}
+    assert parking_climate_error_key(errors) == "low_fuel"
+    assert parking_climate_error_key(
+        [
+            ParkingClimatization.ERROR_TYPE_NO_START_NEEDED,
+            ParkingClimatization.ERROR_TYPE_NOT_CONNECTED_TO_POWER,
+        ]
+    ) == "not_plugged_in"
+    assert parking_climate_error_key([0]) == parking_climate_error_key([99]) == "other"

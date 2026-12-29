@@ -1,0 +1,106 @@
+// Traction battery and charging state of electric and plug-in hybrid cars.
+//
+// Service: services.vehiclestates.battery.BatteryService/GetBattery
+// (server streaming).
+//
+// The numbers are "optional" so that a value the car does not report can be
+// told from a 0 in the message.
+
+syntax = "proto3";
+
+package volvo_cars_cn.vehiclestates.battery;
+
+import "volvo_cars_cn/api/proto/timestamp.proto";
+
+message Battery {
+  enum ChargerConnectionStatus {
+    CHARGER_CONNECTION_STATUS_UNSPECIFIED = 0;
+    CHARGER_CONNECTION_STATUS_CONNECTED = 1;
+    CHARGER_CONNECTION_STATUS_DISCONNECTED = 2;
+    CHARGER_CONNECTION_STATUS_FAULT = 3;
+  }
+
+  enum ChargingStatus {
+    CHARGING_STATUS_UNSPECIFIED = 0;
+    CHARGING_STATUS_CHARGING = 1;
+    CHARGING_STATUS_IDLE = 2;
+    CHARGING_STATUS_SCHEDULED = 3;
+    CHARGING_STATUS_DISCHARGING = 4;
+    CHARGING_STATUS_ERROR = 5;
+    CHARGING_STATUS_SMART_CHARGING = 6;
+    CHARGING_STATUS_DONE = 7;
+    CHARGING_STATUS_SMART_CHARGING_PAUSED = 8;
+  }
+
+  enum ChargingType {
+    CHARGING_TYPE_UNSPECIFIED = 0;
+    CHARGING_TYPE_NONE = 1;
+    CHARGING_TYPE_AC = 2;
+    CHARGING_TYPE_DC = 3;
+    CHARGING_TYPE_WIRELESS = 4;
+  }
+
+  enum ChargerPowerStatus {
+    CHARGER_POWER_STATUS_UNSPECIFIED = 0;
+    CHARGER_POWER_STATUS_NO_POWER_AVAILABLE = 1;
+    CHARGER_POWER_STATUS_INITIALIZATION = 2;
+    CHARGER_POWER_STATUS_POWER_AVAILABLE_BUT_NOT_ACTIVATED = 3;
+    CHARGER_POWER_STATUS_PROVIDING_POWER = 4;
+    CHARGER_POWER_STATUS_FAULT = 5;
+  }
+
+  message EnergyConsumptionWh {
+    int32 other = 1;
+    int32 driving = 2;
+    int32 climate = 3;
+    int32 battery = 4;
+  }
+
+  message EnergyConsumptionPercentage {
+    int32 other = 1;
+    int32 driving = 2;
+    int32 climate = 3;
+    int32 battery = 4;
+  }
+
+  volvo_cars_cn.common.Timestamp timestamp = 1;
+  optional double battery_charge_level_percentage = 2;
+  // Since the last manual reset.
+  optional double average_energy_consumption_kwh_per_100_km = 3;
+  optional uint32 estimated_distance_to_empty_km = 4;
+  // Counted from the timestamp.
+  optional uint32 estimated_charging_time_to_full_minutes = 5;
+  ChargerConnectionStatus charger_connection_status = 6;
+  ChargingStatus charging_status = 7;
+  optional uint32 estimated_distance_to_empty_miles = 8;
+  optional uint32 estimated_charging_time_minutes_to_target_distance = 9;
+  optional int32 charging_power_watts = 10;
+  optional int32 charging_current_amps = 11;
+  // Of the last trip.
+  optional double average_energy_consumption_kwh_per_100_km_automatic = 12;
+  optional double average_energy_consumption_kwh_per_100_km_since_charge = 13;
+  optional double total_energy_consumption_wh = 14;
+  optional double total_energy_consumption_wh_automatic = 15;
+  optional double total_energy_consumption_wh_since_charge = 16;
+  ChargingType charging_type = 17;
+  optional int32 charging_voltage_volts = 18;
+  optional uint32 estimated_charging_time_minutes_to_minimum_soc = 19;
+  EnergyConsumptionWh energy_consumption_wh_manual = 20;
+  EnergyConsumptionWh energy_consumption_wh_automatic = 21;
+  EnergyConsumptionWh energy_consumption_wh_since_charge = 22;
+  EnergyConsumptionPercentage energy_consumption_percentage_manual = 23;
+  EnergyConsumptionPercentage energy_consumption_percentage_automatic = 24;
+  EnergyConsumptionPercentage energy_consumption_percentage_since_charge = 25;
+  ChargerPowerStatus charger_power_status = 26;
+}
+
+message GetBatteryRequest {
+  string id = 1;
+  string vin = 2;
+}
+
+message GetBatteryResponse {
+  string id = 1;
+  string vin = 2;
+  Battery battery = 3;
+}

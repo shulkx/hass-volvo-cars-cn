@@ -103,6 +103,13 @@
           "off": "未触发"
         }
       },
+      "charger": {
+        "name": "充电枪",
+        "state": {
+          "on": "已连接",
+          "off": "未连接"
+        }
+      },
       "brake_fluid_level_warning": {
         "name": "制动液"
       },
@@ -174,6 +181,61 @@
       },
       "distance_to_empty": {
         "name": "续航里程"
+      },
+      "battery_level": {
+        "name": "电量"
+      },
+      "electric_range": {
+        "name": "纯电续航里程"
+      },
+      "charging_status": {
+        "name": "充电状态",
+        "state": {
+          "not_plugged_in": "未插枪",
+          "charging": "充电中",
+          "smart_charging": "智能充电中",
+          "smart_charging_paused": "智能充电已暂停",
+          "scheduled": "已预约",
+          "plugged_in": "已插枪",
+          "done": "已完成",
+          "discharging": "放电中",
+          "interrupted": "充电中断"
+        }
+      },
+      "charging_end_time": {
+        "name": "充电预计完成时间"
+      },
+      "charging_power": {
+        "name": "充电功率"
+      },
+      "average_electric_consumption": {
+        "name": "平均电耗"
+      },
+      "average_electric_consumption_automatic": {
+        "name": "平均电耗（自动）"
+      },
+      "average_electric_consumption_since_charge": {
+        "name": "平均电耗（上次充电后）"
+      },
+      "parking_climate_status": {
+        "name": "远程空调状态",
+        "state": {
+          "running": "运行中",
+          "starting": "启动中",
+          "off": "未运行",
+          "low_fuel": "未运行：油量过低",
+          "low_battery": "未运行：电池电量不足",
+          "not_plugged_in": "未运行：没有接通充电电源",
+          "service_required": "未运行：需要保养或维修",
+          "fault": "未运行：空调故障",
+          "temporarily_unavailable": "未运行：暂时不可用",
+          "max_runtime": "未运行：已达到最长运行时间",
+          "not_needed": "未运行：温度已合适",
+          "other": "未运行：原因不明"
+        }
+      },
+      "parking_climate_end_time": {
+        "name": "远程空调结束时间"
       },
       "pre_cleaning_status": {
         "name": "空气净化状态",
@@ -319,6 +381,9 @@
       },
       "engine_remote_start": {
         "name": "远程启动"
+      },
+      "parking_climate": {
+        "name": "远程空调"
       }
     }
   },
@@ -430,6 +495,30 @@
     },
     "engine_start_other": {
       "message": "车没能远程启动，也没有给出具体原因。"
+    },
+    "climate_start_low_fuel": {
+      "message": "油量过低，无法启动空调。"
+    },
+    "climate_start_low_battery": {
+      "message": "电池电量不足，无法启动空调。"
+    },
+    "climate_start_not_plugged_in": {
+      "message": "车没有接通充电电源，无法启动空调。请连接充电线并开始充电，然后再试。"
+    },
+    "climate_start_service_required": {
+      "message": "车需要保养或维修，无法启动空调。"
+    },
+    "climate_start_fault": {
+      "message": "空调有故障，无法启动。"
+    },
+    "climate_start_temporarily_unavailable": {
+      "message": "空调暂时不可用，请过几分钟再试。"
+    },
+    "climate_start_max_runtime": {
+      "message": "空调已达到最长运行时间。"
+    },
+    "climate_start_other": {
+      "message": "空调没能启动，车没有说明具体原因。"
     },
     "client_closed": {
       "message": "车辆确认指令之前，集成被重新加载了。请先查看车辆状态再重试。"

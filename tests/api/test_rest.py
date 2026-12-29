@@ -149,6 +149,26 @@ def test_parse_capabilities() -> None:
     assert VehicleCapabilities().supports() is True
 
 
+@pytest.mark.parametrize(
+    ("engine_type", "fuel_tank", "battery"),
+    [
+        ("PETROL", True, False),
+        ("PETROL_HYBRID", True, True),
+        ("ELECTRIC", False, True),
+        ("SOMETHING_NEW", True, True),
+        (None, None, None),
+    ],
+)
+def test_engine_type(
+    engine_type: str | None, fuel_tank: bool | None, battery: bool | None
+) -> None:
+    """The engine type says whether the car has a tank and a traction battery."""
+    car = parse_capabilities([{"vin": TEST_VIN, "engineType": engine_type}])[TEST_VIN]
+    assert car.engine_type == engine_type
+    assert car.supports(Capability.FUEL_TANK) is fuel_tank
+    assert car.supports(Capability.TRACTION_BATTERY) is battery
+
+
 def test_capability_table_must_be_a_list() -> None:
     with pytest.raises(ServiceError):
         parse_capabilities({"error": "x"})
