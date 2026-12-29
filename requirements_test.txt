@@ -8,8 +8,8 @@ pytest-homeassistant-custom-component==0.13.375
 # removed; it does not limit the version itself.
 habluetooth==9.0.0
 
-# The integration's requirements, pinned to what Home Assistant 2026.12.2
-# ships. grpcio-tools generates the protobuf code (script/gen_proto.py).
+# The integration's requirements, pinned to what Home Assistant 2026.10.0 to
+# 2026.12 ships. grpcio-tools generates the protobuf code (script/gen_proto.py).
 grpcio==1.83.1
 grpcio-tools==1.83.1
 protobuf==7.36.0

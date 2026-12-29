@@ -1,0 +1,77 @@
+name: 反馈车型
+description: 告诉我们你的车能不能用，成不成功都欢迎
+title: "[车型] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢帮忙验证！结果会整理进 README 的[支持的车辆](https://github.com/shulkx/hass-volvo-cars-cn#支持的车辆)。
+
+        **这里的内容所有人都能看到。不要贴车架号（VIN）、车牌、手机号、密码和位置**，截图里的也要先遮掉。
+
+        不用为了反馈专门去试控制功能。要试的话，请先确认车边安全；不要在封闭空间里启动发动机或远程空调。
+  - type: input
+    id: model
+    attributes:
+      label: 车型
+      placeholder: XC60
+    validations:
+      required: true
+  - type: input
+    id: model_year
+    attributes:
+      label: 年款
+      placeholder: 2021 款
+    validations:
+      required: true
+  - type: dropdown
+    id: powertrain
+    attributes:
+      label: 动力类型
+      options:
+        - 燃油（包括轻混）
+        - 插电混动
+        - 纯电
+    validations:
+      required: true
+  - type: dropdown
+    id: working
+    attributes:
+      label: 确认能用的功能
+      description: 可以选多个，只选实际试过的。
+      multiple: true
+      options:
+        - 车门、车窗等状态
+        - 上锁和解锁
+        - 远程启动
+        - 空气净化
+        - 电量和充电
+        - 远程空调
+        - 油量、里程和行程
+        - 位置
+        - 保养和警告
+        - 闪灯
+        - 鸣笛并闪灯
+        - 车窗控制
+        - 打开尾门
+  - type: textarea
+    id: not_working
+    attributes:
+      label: 不能用或不对的功能
+      description: 哪个功能，HA 里显示什么，官方 App 里显示什么。全部正常就不填。
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息
+      description: |
+        「设置 → 设备与服务 → Volvo Cars CN」，在配置条目的菜单里选「下载诊断信息」，把文件拖进来。手机号、令牌、VIN 和位置已经自动隐去。
+        还没添加成功、下载不了的话，请写明卡在哪一步。
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 个人信息
+      options:
+        - label: 我检查过，上面的文字、截图和文件里没有 VIN、车牌、手机号、密码和位置。
+          required: true

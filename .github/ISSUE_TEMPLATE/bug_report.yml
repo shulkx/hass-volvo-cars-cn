@@ -1,0 +1,62 @@
+name: 报告问题
+description: 装不上、登录不了、状态不对、指令失败等
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先看 README 的[遇到问题](https://github.com/shulkx/hass-volvo-cars-cn#遇到问题)，常见的情况那里有说明。
+
+        **这里的内容所有人都能看到。不要贴车架号（VIN）、车牌、手机号、密码和位置**，截图和日志里的也要先遮掉。
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant 版本
+      description: 在「设置 → 关于」里看。
+      placeholder: 2026.12.4
+    validations:
+      required: true
+  - type: input
+    id: integration_version
+    attributes:
+      label: 集成版本
+      description: 在 HACS 里打开「Volvo Cars CN」就能看到。
+      placeholder: 0.4.0
+    validations:
+      required: true
+  - type: input
+    id: vehicle
+    attributes:
+      label: 车型和年款
+      placeholder: XC60，2021 款
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 现象
+      description: 做了什么、本来应该怎样、实际怎样、大概什么时间。官方 App 里是不是也这样？
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息
+      description: |
+        「设置 → 设备与服务 → Volvo Cars CN」，在配置条目的菜单里选「下载诊断信息」，把文件拖进来。手机号、令牌、VIN 和位置已经自动隐去。
+        还没添加成功、下载不了的话，请写明。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: 「设置 → 系统 → 日志」里和 volvo_cars_cn 有关的内容，没有就不填。
+      render: text
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 个人信息
+      options:
+        - label: 我检查过，上面的文字、截图和文件里没有 VIN、车牌、手机号、密码和位置。
+          required: true
