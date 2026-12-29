@@ -4,7 +4,7 @@
 // (server streaming).
 //
 // The numbers are "optional" so that a value the car does not report can be
-// told from 0; the server sends a 0 explicitly.
+// told from a 0 in the message.
 
 syntax = "proto3";
 

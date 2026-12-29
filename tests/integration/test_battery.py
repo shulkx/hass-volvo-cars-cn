@@ -197,14 +197,35 @@ async def test_zero_is_not_missing(
         **{
             **CHARGING,
             "battery_charge_level_percentage": 0,
+            "estimated_distance_to_empty_km": 0,
             "estimated_charging_time_to_full_minutes": 0,
             "charging_power_watts": 0,
+            "average_energy_consumption_kwh_per_100_km": 0,
         },
     )
-    assert _states(hass, (BATTERY, POWER, END_TIME)) == ["0.0", "0.0", STATE_UNKNOWN]
+    assert _states(hass, (BATTERY, RANGE, POWER, CONSUMPTION, END_TIME)) == [
+        "0.0",
+        "0",
+        "0.0",
+        "0.0",
+        STATE_UNKNOWN,
+    ]
 
     await _push(hass, mock_api, charger_connection_status=DISCONNECTED)
     assert _states(hass, (BATTERY, RANGE, POWER, END_TIME, CONSUMPTION)) == [STATE_UNKNOWN] * 5
+
+
+async def test_negative_consumption(
+    hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
+) -> None:
+    """A negative consumption is unknown, as in the app."""
+    await setup_integration(hass, mock_config_entry)
+    await _push(
+        hass,
+        mock_api,
+        **{**CHARGING, "average_energy_consumption_kwh_per_100_km_since_charge": -3.2},
+    )
+    assert _states(hass, (CONSUMPTION, CONSUMPTION_SINCE_CHARGE)) == ["18.46", STATE_UNKNOWN]
 
 
 async def test_no_end_without_a_report_time(

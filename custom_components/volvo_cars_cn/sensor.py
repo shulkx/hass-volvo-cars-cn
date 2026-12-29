@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+import math
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -318,11 +319,16 @@ def _reported(field: str) -> Callable[[Any], bool]:
 
 
 def _battery_number(
-    key: str, field: str, *capabilities: Capability, **kwargs: Any
+    key: str,
+    field: str,
+    *capabilities: Capability,
+    minimum: float = -math.inf,
+    **kwargs: Any,
 ) -> VolvoSensorEntityDescription:
     """Describe a number of the traction battery.
 
-    Unlike other sources, it tells a missing value from 0.
+    Unlike other sources, it tells a missing value from 0. So 0 counts, as in
+    the official app: a plug-in hybrid can have no electric range for days.
     """
     return VolvoSensorEntityDescription(
         key=key,
@@ -330,7 +336,9 @@ def _battery_number(
         source=DataSource.BATTERY,
         capabilities=(Capability.TRACTION_BATTERY, *capabilities),
         value_fn=lambda battery: (
-            round(getattr(battery, field), 2) if battery.HasField(field) else None
+            round(value, 2)
+            if battery.HasField(field) and (value := getattr(battery, field)) >= minimum
+            else None
         ),
         state_class=SensorStateClass.MEASUREMENT,
         **kwargs,
@@ -349,6 +357,8 @@ def _electric_consumption(
         key,
         field,
         capability,
+        # The official app shows no negative consumption either
+        minimum=0,
         device_class=SensorDeviceClass.ENERGY_DISTANCE,
         native_unit_of_measurement=UnitOfEnergyDistance.KILO_WATT_HOUR_PER_100_KM,
         suggested_display_precision=1,
