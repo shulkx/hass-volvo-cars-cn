@@ -20,7 +20,7 @@ body:
     id: integration_version
     attributes:
       label: 集成版本
-      description: 在 HACS 里打开「Volvo Cars CN」就能看到。
+      description: 在 Marketplace 或 HACS 里打开「Volvo Cars CN」就能看到。
       placeholder: 0.4.0
     validations:
       required: true
