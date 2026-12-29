@@ -172,6 +172,17 @@ async def test_fuel_without_data(
     assert hass.states.get("sensor.volvo_xc60_fuel_amount").state == STATE_UNKNOWN
     assert hass.states.get("sensor.volvo_xc60_distance_to_empty").state == STATE_UNKNOWN
 
+    # The same when only one of them is left out
+    mock_api.push(DataSource.FUEL, fuel(0, 610))
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.volvo_xc60_fuel_amount").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.volvo_xc60_distance_to_empty").state == "610"
+
+    mock_api.push(DataSource.FUEL, fuel(42.5, 0))
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.volvo_xc60_fuel_amount").state == "42.5"
+    assert hass.states.get("sensor.volvo_xc60_distance_to_empty").state == STATE_UNKNOWN
+
 
 async def test_pre_cleaning_status(
     hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
