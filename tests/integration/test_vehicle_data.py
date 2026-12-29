@@ -12,6 +12,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
+    async_capture_events,
     async_fire_time_changed,
 )
 
@@ -40,6 +41,7 @@ from homeassistant.const import (
     ATTR_LATITUDE,
     ATTR_LONGITUDE,
     ATTR_UNIT_OF_MEASUREMENT,
+    EVENT_STATE_CHANGED,
     STATE_HOME,
     STATE_NOT_HOME,
     STATE_OFF,
@@ -50,7 +52,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .conftest import LAST_TRIP, TEST_VIN, StreamHub, locked, setup_integration
+from .conftest import LAST_TRIP, TEST_VIN, StreamHub, fuel, locked, setup_integration
 
 Availability = availability_pb2.Availability
 Health = health_pb2.Health
@@ -314,6 +316,32 @@ async def test_location(
 
     await push(hass, mock_api, DataSource.LOCATION, parked_at(40.0, 116.4))
     assert hass.states.get(tracker).state == STATE_NOT_HOME
+
+
+async def test_location_is_only_written_when_it_changes(
+    hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
+) -> None:
+    """Trackers write every update by default, which would fill the database."""
+    tracker = f"device_tracker.{NAME}_location"
+    await setup_integration(hass, mock_config_entry)
+    parked = location_pb2.LastParkedLocation(
+        vin=TEST_VIN, location=location_pb2.Location(latitude=40.0, longitude=116.4)
+    )
+    await push(hass, mock_api, DataSource.LOCATION, parked)
+
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    def written() -> int:
+        return len([event for event in events if event.data["entity_id"] == tracker])
+
+    # Another state, and the snapshot of the reopened stream
+    await push(hass, mock_api, DataSource.FUEL, fuel(40, 500))
+    await push(hass, mock_api, DataSource.LOCATION, parked)
+    assert written() == 0
+
+    parked.location.latitude = 40.1
+    await push(hass, mock_api, DataSource.LOCATION, parked)
+    assert written() == 1
 
 
 async def test_last_trip(

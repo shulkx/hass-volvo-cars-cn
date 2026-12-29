@@ -54,6 +54,16 @@ class VolvoTracker(VolvoEntity, TrackerEntity):
     state_message: location_pb2.Location
 
     @property
+    def force_update(self) -> bool:
+        """Write only changes.
+
+        Trackers write every update by default, for sources that follow a
+        moving device. This entity hears of every state of the car, while the
+        position stays the same until the car is parked somewhere else.
+        """
+        return False
+
+    @property
     def _position(self) -> tuple[float, float] | None:
         """Latitude and longitude, or None if the car reported none."""
         location = self.state_message
