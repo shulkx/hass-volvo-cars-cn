@@ -14,12 +14,19 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import logging
 import time
-from typing import Final
+from typing import Any, Final
 
 import grpc
 from google.protobuf.message import Message
 
-from .client import NOT_SUPPORTED_CODES, GrpcClient, ended_by_close, mask_vin
+from .client import (
+    NOT_SUPPORTED_CODES,
+    GrpcClient,
+    ended_by_close,
+    hide_vin,
+    mask_vin,
+    rpc_details,
+)
 from .errors import (
     COMMAND_STATUS_KEYS,
     AuthenticationError,
@@ -77,7 +84,9 @@ def _status_name(status: int) -> str:
 
 
 def _invocation_response(message: Message) -> invocation_pb2.InvocationResponse:
-    return message.response  # type: ignore[attr-defined]
+    # Every command answer has a "response" field
+    response: invocation_pb2.InvocationResponse = message.response  # type: ignore[attr-defined]
+    return response
 
 
 async def async_invoke(
@@ -100,12 +109,14 @@ async def async_invoke(
     loop = asyncio.get_running_loop()
     last: Message | None = None
     statuses: list[int] = []
+    # One limit for the whole command, a retry with a new token included
+    ends_at = loop.time() + timeout
 
     for attempt in range(2):
         started = client.monotonic()
         call = None
         try:
-            async with asyncio.timeout(timeout) as deadline:
+            async with asyncio.timeout_at(ends_at) as deadline:
                 call = await client.async_open_stream(method, request, vin)
                 async for message in call:
                     status = _invocation_response(message).status
@@ -132,17 +143,17 @@ async def async_invoke(
             _LOGGER.debug("%s: stream not closed after the final status", name)
         except grpc.aio.AioRpcError as err:
             code = err.code()
-            if code == grpc.StatusCode.UNAUTHENTICATED and attempt == 0 and not statuses:
-                # Rejected before anything was sent to the car: safe to retry.
-                await client.async_refresh_token(started)
-                continue
-            if code == grpc.StatusCode.UNAUTHENTICATED:
-                raise AuthenticationError(f"{name}: {err.details()}") from err
-            if code in NOT_SUPPORTED_CODES:
-                raise NotSupportedError(f"{name}: {err.details()}") from err
             if not _has_final(last):
+                if code == grpc.StatusCode.UNAUTHENTICATED and attempt == 0 and not statuses:
+                    # Rejected before anything was sent to the car: safe to retry.
+                    await client.async_refresh_token(started)
+                    continue
+                if code == grpc.StatusCode.UNAUTHENTICATED:
+                    raise AuthenticationError(f"{name}: {rpc_details(err, vin)}") from err
+                if code in NOT_SUPPORTED_CODES:
+                    raise NotSupportedError(f"{name}: {rpc_details(err, vin)}") from err
                 raise CommandError(
-                    f"{name}: {code.name} {err.details()}",
+                    f"{name}: {code.name} {rpc_details(err, vin)}",
                     status=_status(last),
                     translation_key="service_error",
                     response=last,
@@ -157,7 +168,7 @@ async def async_invoke(
                 call.cancel()
         break
 
-    return _result(name, last, statuses)
+    return _result(name, vin, last, statuses)
 
 
 def _status(message: Message | None) -> int | None:
@@ -169,7 +180,9 @@ def _has_final(message: Message | None) -> bool:
     return status is not None and status not in IN_PROGRESS
 
 
-def _result(name: str, last: Message | None, statuses: list[int]) -> CommandResult:
+def _result(
+    name: str, vin: str, last: Message | None, statuses: list[int]
+) -> CommandResult:
     if last is None:
         raise CommandError(f"{name}: no response", translation_key="no_response")
     response = _invocation_response(last)
@@ -185,7 +198,7 @@ def _result(name: str, last: Message | None, statuses: list[int]) -> CommandResu
         )
     status_name = _status_name(status)
     raise CommandError(
-        f"{name} failed: {status_name} {response.message}".rstrip(),
+        f"{name} failed: {status_name} {hide_vin(response.message, vin)}".rstrip(),
         status=status,
         translation_key=COMMAND_STATUS_KEYS.get(status, "command_failed"),
         response=last,
@@ -203,7 +216,7 @@ class VehicleCommands:
     def _base(self) -> invocation_pb2.InvocationRequest:
         return invocation_pb2.InvocationRequest(vin=self._vin)
 
-    async def _invoke(self, method: Method, request: Message, **kwargs) -> CommandResult:
+    async def _invoke(self, method: Method, request: Message, **kwargs: Any) -> CommandResult:
         sent_at = time.time()
         statuses: list[str] = []
 
@@ -213,7 +226,9 @@ class VehicleCommands:
                 sent_at,
                 outcome,
                 tuple(statuses),
-                "" if response is None else _invocation_response(response).message,
+                ""
+                if response is None
+                else hide_vin(_invocation_response(response).message, self._vin),
                 getattr(response, "ready_to_unlock_until", 0) or None,
             )
 
@@ -235,7 +250,7 @@ class VehicleCommands:
         record("SUCCESS", result.response)
         return result
 
-    async def async_lock(self, *, reduced_guard: bool = False, **kwargs) -> CommandResult:
+    async def async_lock(self, *, reduced_guard: bool = False, **kwargs: Any) -> CommandResult:
         """Lock.
 
         A door left open ends in INVOCATION_SPECIFIC_ERROR, or on some cars in
@@ -245,7 +260,7 @@ class VehicleCommands:
         request = invocation_pb2.LockRequest(request=self._base(), lock_type=lock_type)
         return await self._invoke(Invocation.LOCK, request, **kwargs)
 
-    async def async_unlock(self, *, trunk_only: bool = False, **kwargs) -> CommandResult:
+    async def async_unlock(self, *, trunk_only: bool = False, **kwargs: Any) -> CommandResult:
         """Unlock. On success, response.ready_to_unlock_until may be set."""
         unlock_type = (
             invocation_pb2.UNLOCK_TYPE_TRUNK_ONLY
@@ -258,13 +273,13 @@ class VehicleCommands:
     async def async_honk_flash(
         self,
         kind: invocation_pb2.HonkFlashType = invocation_pb2.HONK_AND_FLASH,
-        **kwargs,
+        **kwargs: Any,
     ) -> CommandResult:
         """Honk and/or flash."""
         request = invocation_pb2.HonkFlashRequest(request=self._base(), honk_flash_type=kind)
         return await self._invoke(Invocation.HONK_FLASH, request, **kwargs)
 
-    async def async_engine_start(self, runtime_minutes: int, **kwargs) -> CommandResult:
+    async def async_engine_start(self, runtime_minutes: int, **kwargs: Any) -> CommandResult:
         """Start the engine remotely for the given minutes (the app offers 1 to 15).
 
         Why the car did not start is in the error field of its remote start
@@ -275,28 +290,28 @@ class VehicleCommands:
         )
         return await self._invoke(Invocation.ENGINE_START, request, **kwargs)
 
-    async def async_engine_stop(self, **kwargs) -> CommandResult:
+    async def async_engine_stop(self, **kwargs: Any) -> CommandResult:
         """Stop a remote engine start (EngineStart with start=false)."""
         request = invocation_pb2.EngineStartRequest(request=self._base(), start=False)
         return await self._invoke(Invocation.ENGINE_START, request, **kwargs)
 
-    async def async_pre_cleaning(self, start: bool, **kwargs) -> CommandResult:
+    async def async_pre_cleaning(self, start: bool, **kwargs: Any) -> CommandResult:
         """Start or stop air purification."""
         request = invocation_pb2.PreCleaningRequest(request=self._base(), start=start)
         return await self._invoke(Invocation.PRE_CLEANING, request, **kwargs)
 
-    async def async_update_status(self, **kwargs) -> CommandResult:
+    async def async_update_status(self, **kwargs: Any) -> CommandResult:
         """Ask the car to report its state now. Wakes the car: send only on demand."""
         request = invocation_pb2.UpdateStatusRequest(request=self._base())
         return await self._invoke(Invocation.UPDATE_STATUS, request, **kwargs)
 
-    async def async_windows(self, open_all: bool, **kwargs) -> CommandResult:
+    async def async_windows(self, open_all: bool, **kwargs: Any) -> CommandResult:
         """Open or close all windows; the command cannot pick single ones."""
         control = invocation_pb2.OPEN_ALL if open_all else invocation_pb2.CLOSE_ALL
         request = invocation_pb2.WindowControlRequest(request=self._base(), windows_control=control)
         return await self._invoke(Invocation.WINDOW_CONTROL, request, **kwargs)
 
-    async def async_tailgate(self, open_tailgate: bool, **kwargs) -> CommandResult:
+    async def async_tailgate(self, open_tailgate: bool, **kwargs: Any) -> CommandResult:
         """Open or close the tailgate. The official app only opens it."""
         control = (
             invocation_pb2.OPEN_TAILGATE if open_tailgate else invocation_pb2.CLOSE_TAILGATE

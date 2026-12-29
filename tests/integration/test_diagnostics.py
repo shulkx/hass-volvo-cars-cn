@@ -82,7 +82,7 @@ async def test_diagnostics_last_command(
         "Unlock", 1_700_000_000.0, "SUCCESS", ("SENT", "SUCCESS"),
         "WAITING_FOR_PULL_TRUNK_HANDLE", 1_700_000_120_000,
     )
-    coordinator = mock_config_entry.runtime_data.coordinators[TEST_VIN]
+    coordinator = mock_config_entry.runtime_data.account.data[TEST_VIN]
     now = dt_util.utcnow()
     coordinator.async_start_ready_to_unlock(now + timedelta(minutes=2), since=now)
 

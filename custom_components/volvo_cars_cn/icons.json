@@ -59,6 +59,7 @@
         "default": "mdi:cloud-off-outline",
         "state": { "online": "mdi:cloud-check-outline" }
       },
+      "last_report": { "default": "mdi:update" },
       "usage_mode": { "default": "mdi:car-key" },
       "service_status": {
         "default": "mdi:car-wrench",

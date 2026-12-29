@@ -86,7 +86,42 @@ def async_add_vehicle_entities[DescriptionT: VolvoEntityDescription](
     descriptions: Iterable[DescriptionT],
     create: Callable[[VolvoVehicleCoordinator, DescriptionT], Entity],
 ) -> None:
-    """Add the entities each car supports.
+    """Add the entities of each car, also of cars that come later."""
+    account = entry.runtime_data.account
+    known: set[str] = set()
+
+    @callback
+    def _async_check_vehicles() -> None:
+        current = account.data.keys()
+        new = current - known
+        known.intersection_update(current)
+        known.update(new)
+        for vin in new:
+            _async_add_vehicle(
+                hass,
+                entry,
+                async_add_entities,
+                platform,
+                descriptions,
+                create,
+                account.data[vin],
+            )
+
+    _async_check_vehicles()
+    entry.async_on_unload(account.async_add_listener(_async_check_vehicles))
+
+
+@callback
+def _async_add_vehicle[DescriptionT: VolvoEntityDescription](
+    hass: HomeAssistant,
+    entry: VolvoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    platform: str,
+    descriptions: Iterable[DescriptionT],
+    create: Callable[[VolvoVehicleCoordinator, DescriptionT], Entity],
+    coordinator: VolvoVehicleCoordinator,
+) -> None:
+    """Add the entities a car supports.
 
     Like the official app, a function the capability table says the car lacks
     is not shown; an entity left from before is removed. If the table does not
@@ -94,37 +129,36 @@ def async_add_vehicle_entities[DescriptionT: VolvoEntityDescription](
     the entities it has and a new car gets all of them.
     """
     registry = er.async_get(hass)
-    for coordinator in entry.runtime_data.coordinators.values():
-        ready: list[DescriptionT] = []
-        waiting: list[DescriptionT] = []
-        for description in descriptions:
-            entity_id = registry.async_get_entity_id(
-                platform, DOMAIN, vehicle_unique_id(coordinator.vehicle, description)
-            )
-            if (
-                entity_id is not None
-                and (known := registry.async_get(entity_id)) is not None
-                and known.config_entry_id != entry.entry_id
-            ):
-                entity_id = None  # the same car through another account
-            supported = coordinator.capabilities.supports(*description.capabilities)
-            if description.not_with is not None and coordinator.capabilities.supports(
-                description.not_with
-            ):
-                supported = False
-            if supported is False and entity_id is not None:
-                registry.async_remove(entity_id)
-            if supported is None:
-                supported = coordinator.is_new or entity_id is not None
-            if not supported:
-                continue
-            if description.reported_fn is not None and entity_id is None:
-                waiting.append(description)
-            else:
-                ready.append(description)
-        async_add_entities(create(coordinator, description) for description in ready)
-        if waiting:
-            _async_add_when_reported(entry, async_add_entities, coordinator, waiting, create)
+    ready: list[DescriptionT] = []
+    waiting: list[DescriptionT] = []
+    for description in descriptions:
+        entity_id = registry.async_get_entity_id(
+            platform, DOMAIN, vehicle_unique_id(coordinator.vehicle, description)
+        )
+        if (
+            entity_id is not None
+            and (known := registry.async_get(entity_id)) is not None
+            and known.config_entry_id != entry.entry_id
+        ):
+            entity_id = None  # the same car through another account
+        supported = coordinator.capabilities.supports(*description.capabilities)
+        if description.not_with is not None and coordinator.capabilities.supports(
+            description.not_with
+        ):
+            supported = False
+        if supported is False and entity_id is not None:
+            registry.async_remove(entity_id)
+        if supported is None:
+            supported = coordinator.is_new or entity_id is not None
+        if not supported:
+            continue
+        if description.reported_fn is not None and entity_id is None:
+            waiting.append(description)
+        else:
+            ready.append(description)
+    async_add_entities(create(coordinator, description) for description in ready)
+    if waiting:
+        _async_add_when_reported(entry, async_add_entities, coordinator, waiting, create)
 
 
 @callback
@@ -250,8 +284,7 @@ class VolvoTargetEntity(VolvoEntity):
         translation_keys: Mapping[str, str] | None = None,
     ) -> None:
         """Send the command for ``target`` and show the transition."""
-        self._clear_target()
-        self._target = target
+        self._set_target(target)
         self.async_write_ha_state()
         result: CommandResult | None = None
         try:
@@ -293,11 +326,15 @@ class VolvoTargetEntity(VolvoEntity):
         self.async_write_ha_state()
 
     @callback
-    def _clear_target(self) -> None:
-        self._target = None
+    def _set_target(self, target: bool | None) -> None:
+        self._target = target
         if self._cancel_timeout is not None:
             self._cancel_timeout()
             self._cancel_timeout = None
+
+    @callback
+    def _clear_target(self) -> None:
+        self._set_target(None)
 
     @callback
     def _handle_coordinator_update(self) -> None:

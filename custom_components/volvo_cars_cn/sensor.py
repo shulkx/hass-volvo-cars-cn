@@ -380,6 +380,19 @@ SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
         value_fn=_connection_state,
     ),
     VolvoSensorEntityDescription(
+        key="last_report",
+        translation_key="last_report",
+        # The lock, doors, fuel, odometer, service and connection come in one
+        # report. The other states have times of their own, which say nothing
+        # about the age of these.
+        source=DataSource.EXTERIOR,
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda exterior: (
+            _to_datetime(exterior.timestamp) if exterior.HasField("timestamp") else None
+        ),
+    ),
+    VolvoSensorEntityDescription(
         key="usage_mode",
         translation_key="usage_mode",
         source=DataSource.AVAILABILITY,

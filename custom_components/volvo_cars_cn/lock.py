@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from homeassistant.components.lock import LockEntity, LockEntityDescription
+from homeassistant.components.lock import (
+    DOMAIN as LOCK_DOMAIN,
+    LockEntity,
+    LockEntityDescription,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -14,10 +18,14 @@ from homeassistant.util import dt as dt_util
 
 from . import VolvoConfigEntry
 from .api.commands import CommandResult
-from .api.proto import exterior_pb2
+from .api.proto import exterior_pb2, invocation_pb2
 from .api.services import DataSource
 from .const import DOMAIN
-from .entity import VolvoEntityDescription, VolvoTargetEntity
+from .entity import (
+    VolvoEntityDescription,
+    VolvoTargetEntity,
+    async_add_vehicle_entities,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -50,9 +58,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the lock of each car."""
-    async_add_entities(
-        VolvoLock(coordinator, LOCK_DESCRIPTION)
-        for coordinator in entry.runtime_data.coordinators.values()
+    async_add_vehicle_entities(
+        hass, entry, async_add_entities, LOCK_DOMAIN, (LOCK_DESCRIPTION,), VolvoLock
     )
 
 
@@ -77,6 +84,7 @@ class VolvoLock(VolvoTargetEntity, LockEntity):
     """
 
     entity_description: VolvoLockEntityDescription
+    state_message: exterior_pb2.Exterior
 
     @property
     def reported_state(self) -> bool | None:
@@ -126,8 +134,10 @@ class VolvoLock(VolvoTargetEntity, LockEntity):
         if target:
             return False
         response = result.response
-        until_ms = getattr(response, "ready_to_unlock_until", 0)
-        if not until_ms:
+        if (
+            not isinstance(response, invocation_pb2.UnlockResponse)
+            or not response.ready_to_unlock_until
+        ):
             return False  # unlocked directly: wait for the push
         self._clear_target()
         if (
@@ -138,7 +148,7 @@ class VolvoLock(VolvoTargetEntity, LockEntity):
             return True
         confirmed_ms = response.response.timestamp
         self.coordinator.async_start_ready_to_unlock(
-            datetime.fromtimestamp(until_ms / 1000, UTC),
+            datetime.fromtimestamp(response.ready_to_unlock_until / 1000, UTC),
             since=(
                 datetime.fromtimestamp(confirmed_ms / 1000, UTC)
                 if confirmed_ms

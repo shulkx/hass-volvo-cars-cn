@@ -77,6 +77,11 @@ class VolvoButton(VolvoEntity, ButtonEntity):
 
     entity_description: VolvoButtonEntityDescription
 
+    @property
+    def available(self) -> bool:
+        """Available while a command can be sent."""
+        return super().available and self.coordinator.is_connected
+
     async def async_press(self) -> None:
         """Send the command and wait for its result."""
         await self.async_run_command(

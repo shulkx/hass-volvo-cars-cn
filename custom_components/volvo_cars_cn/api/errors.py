@@ -6,6 +6,8 @@ to HomeAssistantError, ConfigEntryAuthFailed and friends.
 
 from __future__ import annotations
 
+from google.protobuf.message import Message
+
 from .proto import engine_remote_start_pb2, invocation_pb2
 
 Status = invocation_pb2.Status
@@ -146,7 +148,7 @@ class CommandError(VolvoError):
         *,
         status: int | None = None,
         translation_key: str = "command_failed",
-        response: object | None = None,
+        response: Message | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status

@@ -405,11 +405,11 @@ async def test_login_without_data_is_api_error() -> None:
 
 
 async def test_get_vehicles_request() -> None:
-    cars = [{"vinCode": "TESTVIN0000000001", "seriesName": "XC60"}, "junk"]
+    cars = [{"vinCode": "TESTVIN0000000001", "seriesName": "XC60"}]
     session = FakeSession(ok(cars))
     iam = IamClient(session, ApigSigner(KEY, SECRET), base_url="https://api.example.test")
 
-    assert await iam.async_get_vehicles("acc") == [cars[0]]
+    assert await iam.async_get_vehicles("acc") == cars
 
     req = session.requests[0]
     assert req["method"] == "GET"
@@ -420,8 +420,9 @@ async def test_get_vehicles_request() -> None:
     assert "authorization" in req["headers"]["v587sign"]
 
 
-async def test_get_vehicles_needs_a_list() -> None:
-    iam = IamClient(FakeSession(ok({"vinCode": "x"})), ApigSigner(KEY, SECRET))
+@pytest.mark.parametrize("data", [{"vinCode": "x"}, [{"vinCode": "x"}, "junk"]])
+async def test_get_vehicles_needs_a_list_of_cars(data: object) -> None:
+    iam = IamClient(FakeSession(ok(data)), ApigSigner(KEY, SECRET))
     with pytest.raises(ApiError):
         await iam.async_get_vehicles("acc")
 

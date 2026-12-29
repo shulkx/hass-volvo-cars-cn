@@ -20,7 +20,7 @@ from custom_components.volvo_cars_cn.const import (
     CONF_VEHICLE_NAMES,
     DOMAIN,
 )
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER, ConfigFlowResult
 from homeassistant.const import CONF_NAME, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -28,6 +28,15 @@ from homeassistant.data_entry_flow import FlowResultType
 from .conftest import TEST_ACCOUNT_ID, TEST_PHONE, TEST_TOKENS, TEST_VIN, TEST_VIN_2
 
 USER_INPUT = {CONF_PHONE: "+86 138 0013 8000", CONF_PASSWORD: "secret"}
+
+
+def suggested_values(result: ConfigFlowResult) -> dict[str, str]:
+    """What the form is filled in with."""
+    return {
+        str(key): key.description["suggested_value"]
+        for key in result["data_schema"].schema
+        if key.description
+    }
 
 
 @pytest.fixture(autouse=True)
@@ -318,3 +327,134 @@ async def test_reauth_other_account(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "wrong_account"
+
+
+NEW_PHONE_INPUT = {CONF_PHONE: "13900139000", CONF_PASSWORD: "secret"}
+NEW_PHONE = "008613900139000"
+
+
+@pytest.mark.parametrize(
+    ("title", "new_title"),
+    [("138****8000", "139****9000"), ("Family car", "Family car")],
+    ids=["default title", "title set by the user"],
+)
+@pytest.mark.usefixtures("mock_account", "mock_grpc")
+async def test_reconfigure(
+    hass: HomeAssistant,
+    mock_iam: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+    title: str,
+    new_title: str,
+) -> None:
+    """Log in with the account's new phone number; everything else stays."""
+    mock_config_entry.add_to_hass(hass)
+    names = {TEST_VIN: "Work car"}
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        title=title,
+        data={**mock_config_entry.data, CONF_VEHICLE_NAMES: names},
+    )
+    mock_iam.async_login.return_value = LoginResult(
+        TokenSet("new-access", "new-refresh", "new-global"), TEST_ACCOUNT_ID
+    )
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert suggested_values(result) == {CONF_PHONE: "13800138000"}
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], NEW_PHONE_INPUT)
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    mock_iam.async_login.assert_awaited_once_with(NEW_PHONE, "secret")
+    assert mock_config_entry.data == {
+        CONF_PHONE: NEW_PHONE,
+        CONF_TOKENS: TokenSet("new-access", "new-refresh", "new-global").as_dict(),
+        CONF_VEHICLE_NAMES: names,
+    }
+    assert mock_config_entry.title == new_title
+    assert mock_config_entry.unique_id == TEST_ACCOUNT_ID
+    mock_setup_entry.assert_awaited_once()  # reloaded with the new session
+
+
+@pytest.mark.usefixtures("mock_account", "mock_grpc")
+async def test_reconfigure_can_be_retried(
+    hass: HomeAssistant, mock_iam: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """After an error the form keeps the phone number the user typed."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PHONE: "abc", CONF_PASSWORD: "secret"}
+    )
+    assert result["errors"] == {CONF_PHONE: "invalid_phone"}
+    assert suggested_values(result) == {CONF_PHONE: "abc"}
+
+    mock_iam.async_login.side_effect = AuthenticationError("wrong password")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], NEW_PHONE_INPUT)
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert suggested_values(result) == {CONF_PHONE: "13900139000"}
+    assert mock_config_entry.data[CONF_PHONE] == TEST_PHONE
+
+    mock_iam.async_login.side_effect = None
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], NEW_PHONE_INPUT)
+    assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.usefixtures("mock_account", "mock_grpc")
+async def test_reconfigure_other_account(
+    hass: HomeAssistant,
+    mock_iam: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Another account would bring other cars: the entry stays as it is."""
+    mock_config_entry.add_to_hass(hass)
+    before = dict(mock_config_entry.data)
+    mock_iam.async_login.return_value = LoginResult(TEST_TOKENS, "someone-else")
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], NEW_PHONE_INPUT)
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_account"
+    assert mock_config_entry.data == before
+    mock_setup_entry.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("mock_account", "mock_grpc")
+async def test_reconfigure_phone_of_another_entry(
+    hass: HomeAssistant, mock_iam: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """Logging in would sign the other entry out, so do not log in."""
+    mock_config_entry.add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN, unique_id="account-2", data={CONF_PHONE: NEW_PHONE}
+    ).add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], NEW_PHONE_INPUT)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    mock_iam.async_login.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("mock_account", "mock_grpc", "mock_iam")
+async def test_reconfigure_settles_a_pending_reauth(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """The user may reconfigure while Home Assistant asks for the password."""
+    mock_config_entry.add_to_hass(hass)
+    await mock_config_entry.start_reauth_flow(hass)
+    assert list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], NEW_PHONE_INPUT)
+    await hass.async_block_till_done()
+
+    assert result["reason"] == "reconfigure_successful"
+    assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))

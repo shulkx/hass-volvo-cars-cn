@@ -39,6 +39,7 @@ class Harness:
         self.messages: list[tuple[DataSource, object]] = []
         self.unsupported: list[DataSource] = []
         self.auth_failures: list[AuthenticationError] = []
+        self.disconnects: list[DataSource] = []
         self.stream = StatusStream(
             self.client,
             source,
@@ -46,6 +47,7 @@ class Harness:
             lambda src, msg: self.messages.append((src, msg)),
             on_unsupported=self.unsupported.append,
             on_auth_failed=self.auth_failures.append,
+            on_disconnected=self.disconnects.append,
             sleep=self.sleep,
             clock=self.client.clock,
             **kwargs,
@@ -68,6 +70,8 @@ class Harness:
 def test_backoff_delay_doubles_and_caps() -> None:
     assert [backoff_delay(n) for n in range(8)] == [2, 4, 8, 16, 32, 64, 120, 120]
     assert backoff_delay(50) == BACKOFF_MAX
+    # Reached after a day and a half without a connection
+    assert backoff_delay(5000) == BACKOFF_MAX
 
 
 async def test_snapshot_and_push_are_delivered() -> None:
@@ -145,6 +149,20 @@ async def test_errors_back_off_exponentially(code: grpc.StatusCode) -> None:
     assert h.sleep.delays == [2, 4, 8]
     assert h.stream.stats.last_end == code.name
     assert h.stream.stats.last_error == "boom"
+
+
+async def test_reports_a_broken_connection_but_not_a_normal_end() -> None:
+    """Every wait before a reopen counts; the reopen after a normal end does not."""
+    h = Harness()
+    h.call(exterior(LOCKED), Advance(120))
+    h.fail_open(rpc_error(grpc.StatusCode.UNAVAILABLE))
+    h.fail_open(OSError("no network"))
+    h.call(exterior(LOCKED), Advance(120))
+
+    await h.run_until_exhausted()
+
+    assert h.disconnects == [DataSource.EXTERIOR] * 2
+    assert len(h.messages) == 2
 
 
 async def test_gateway_reset_after_snapshot_reopens() -> None:
@@ -226,6 +244,73 @@ async def test_repeated_unauthenticated_gives_up() -> None:
     assert h.sleep.delays == [0, 2, 4]
     assert h.stream.stats.state is StreamState.AUTH_FAILED
     assert len(h.auth_failures) == 1
+
+
+async def test_failed_refreshes_do_not_count_as_rejections() -> None:
+    """The account API is down while the token is refused: keep trying."""
+    h = Harness()
+    h.client.refresh_error = OSError("no route")
+    for _ in range(MAX_UNAUTHENTICATED_IN_A_ROW + 3):
+        h.call(rpc_error(grpc.StatusCode.UNAUTHENTICATED))
+    h.call(exterior(LOCKED), Advance(120))
+
+    await h.run_until_exhausted()
+
+    assert not h.auth_failures
+    assert len(h.messages) == 1
+
+
+async def test_working_stream_starts_the_count_again() -> None:
+    """Only refusals in a row mean that the session is gone."""
+    h = Harness()
+    for _ in range(MAX_UNAUTHENTICATED_IN_A_ROW + 3):
+        h.call(exterior(LOCKED), Advance(120), rpc_error(grpc.StatusCode.UNAUTHENTICATED))
+
+    await h.run_until_exhausted()
+
+    assert not h.auth_failures
+    assert set(h.sleep.delays) == {0}
+
+
+async def test_stream_without_messages_backs_off() -> None:
+    """It ends normally but carries no state, so it is no connection."""
+    h = Harness()
+    h.call(Advance(120))
+    h.call(exterior(LOCKED), Advance(120))
+
+    await h.run_until_exhausted()
+
+    assert h.sleep.delays == [2, 0]
+    assert h.disconnects == [DataSource.EXTERIOR]
+
+
+async def test_vin_in_a_server_error_is_masked(caplog: pytest.LogCaptureFixture) -> None:
+    """The error ends up in the log and in the diagnostics."""
+    caplog.set_level("DEBUG")
+    h = Harness()
+    h.call(rpc_error(grpc.StatusCode.UNAVAILABLE, f"no access to {TEST_VIN}"))
+    h.fail_open(OSError(TEST_VIN))
+    errors = []
+    h.stream._on_disconnected = lambda _source: errors.append(h.stream.stats.last_error)
+
+    await h.run_until_exhausted()
+
+    assert errors == ["no access to ***0001", "OSError('***0001')"]
+
+    h = Harness()
+    h.client.refresh_error = OSError(TEST_VIN)
+    h.call(rpc_error(grpc.StatusCode.UNAUTHENTICATED))
+    await h.run_until_exhausted()
+    assert "***0001" in h.stream.stats.last_error
+
+    h = Harness()
+    h.client.refresh_error = AuthenticationError(f"{TEST_VIN} was signed out")
+    h.call(rpc_error(grpc.StatusCode.UNAUTHENTICATED))
+    await h.stream.async_run()
+    assert h.stream.stats.last_error == "***0001 was signed out"
+
+    assert "Traceback" in caplog.text
+    assert TEST_VIN not in caplog.text
 
 
 async def test_auth_error_while_opening_stops() -> None:

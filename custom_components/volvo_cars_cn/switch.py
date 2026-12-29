@@ -33,8 +33,10 @@ from .entity import (
 # engine wait for air purification, or for another car.
 PARALLEL_UPDATES = 0
 
-RunningStatus = pre_cleaning_pb2.PreCleaning.RunningStatus
-EngineStatus = engine_remote_start_pb2.EngineRemoteStart.RunningStatus
+PreCleaning = pre_cleaning_pb2.PreCleaning
+RunningStatus = PreCleaning.RunningStatus
+EngineRemoteStart = engine_remote_start_pb2.EngineRemoteStart
+EngineStatus = EngineRemoteStart.RunningStatus
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -102,6 +104,8 @@ class VolvoSwitch(VolvoTargetEntity, SwitchEntity):
 class VolvoPreCleaningSwitch(VolvoSwitch):
     """Starts and stops air purification."""
 
+    state_message: PreCleaning
+
     @property
     def reported_state(self) -> bool:
         """Running or about to run. Never having run counts as off."""
@@ -137,6 +141,8 @@ class VolvoEngineRemoteStartSwitch(VolvoSwitch):
     report and fails with the car's reason.
     """
 
+    state_message: EngineRemoteStart
+
     # Time of the last report before the start command; later ones are news.
     _reported_before: tuple[int, int] = (0, 0)
 
@@ -151,11 +157,11 @@ class VolvoEngineRemoteStartSwitch(VolvoSwitch):
         Does nothing while it runs or starts, like the official app: the car
         allows only two remote starts before it has to be started with the key.
         """
-        if self._is_started:
+        if self._is_started():
             return
         try:
             async with self._command_lock:
-                if self._is_started:
+                if self._is_started():
                     return
                 self._reported_before = self._report_time
                 minutes = self.coordinator.engine_runtime_minutes
@@ -182,7 +188,6 @@ class VolvoEngineRemoteStartSwitch(VolvoSwitch):
                 False, self.coordinator.commands.async_engine_stop
             )
 
-    @property
     def _is_started(self) -> bool:
         """Whether a remote start runs, or was asked for and may still begin."""
         if self._target is not None:

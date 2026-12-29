@@ -32,6 +32,18 @@
         "data_description": {
           "password": "密码只用于登录，不会保存。"
         }
+      },
+      "reconfigure": {
+        "title": "修改登录信息",
+        "description": "换了手机号或密码后，在这里重新登录。必须是同一个账号，车辆、实体和历史记录都会保留。\n\n在这里登录会让手机 App 下线。",
+        "data": {
+          "phone": "手机号",
+          "password": "密码"
+        },
+        "data_description": {
+          "phone": "中国大陆手机号，可以带 +86。",
+          "password": "密码只用于登录，不会保存。"
+        }
       }
     },
     "error": {
@@ -45,7 +57,8 @@
       "already_configured": "这个账号已经添加过了。",
       "no_vehicles": "这个账号下没有绑定车辆。",
       "reauth_successful": "已重新登录。",
-      "wrong_account": "这和之前添加的不是同一个账号。"
+      "wrong_account": "这和之前添加的不是同一个账号。要用这个账号，请再添加一次集成。",
+      "reconfigure_successful": "已重新登录。"
     }
   },
   "entity": {
@@ -239,6 +252,9 @@
           "service_mode": "维修模式"
         }
       },
+      "last_report": {
+        "name": "车辆上报时间"
+      },
       "usage_mode": {
         "name": "使用模式",
         "state": {
@@ -414,9 +430,6 @@
     },
     "engine_start_other": {
       "message": "车没能远程启动，也没有给出具体原因。"
-    },
-    "no_vehicles": {
-      "message": "这个账号下没有绑定车辆。Home Assistant 会稍后重试。"
     },
     "client_closed": {
       "message": "车辆确认指令之前，集成被重新加载了。请先查看车辆状态再重试。"

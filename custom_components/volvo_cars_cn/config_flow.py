@@ -1,4 +1,4 @@
-"""Config flow: log in with the official app account, and reauthenticate.
+"""Config flow: log in with the official app account, reauthenticate, reconfigure.
 
 Logging in takes over the account's only app session, so the phone app is
 signed out. The integration never logs in again on its own: when the session
@@ -83,31 +83,19 @@ class VolvoCarsCnConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask for the phone number and password."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            try:
-                phone = normalize_phone(user_input[CONF_PHONE])
-            except ValueError:
-                errors[CONF_PHONE] = "invalid_phone"
-            else:
-                # Check before logging in: a second login would sign out the
-                # entry that already uses this account.
-                self._async_abort_entries_match({CONF_PHONE: phone})
-                result = await self._async_login(phone, user_input[CONF_PASSWORD], errors)
-                if result is not None:
-                    await self.async_set_unique_id(result.account_id or phone)
-                    # The account is set up under another phone number, and
-                    # this login signed that entry out: hand it the new session.
-                    self._abort_if_unique_id_configured(
-                        updates={CONF_PHONE: phone, CONF_TOKENS: result.tokens.as_dict()}
-                    )
-                    self._phone = phone
-                    if (step := await self._async_load_vehicles(result.tokens, errors)) is not None:
-                        return step
+            tokens = await self._async_login_with_phone(user_input, errors)
+            if tokens is not None:
+                # The account is set up under another phone number, and this
+                # login signed that entry out: hand it the new session.
+                self._abort_if_unique_id_configured(
+                    updates={CONF_PHONE: self._phone, CONF_TOKENS: tokens.as_dict()}
+                )
+                if (step := await self._async_load_vehicles(tokens, errors)) is not None:
+                    return step
 
         return self.async_show_form(
             step_id="user",
-            data_schema=self.add_suggested_values_to_schema(
-                USER_SCHEMA, {CONF_PHONE: (user_input or {}).get(CONF_PHONE)}
-            ),
+            data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, _typed_phone(user_input)),
             errors=errors,
             description_placeholders={"server_message": self._server_message},
         )
@@ -170,6 +158,60 @@ class VolvoCarsCnConfigFlow(ConfigFlow, domain=DOMAIN):
                 "server_message": self._server_message,
             },
         )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Log in again after the phone number or the password changed."""
+        entry = self._get_reconfigure_entry()
+        old_phone: str = entry.data[CONF_PHONE]
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            tokens = await self._async_login_with_phone(user_input, errors)
+            if tokens is not None:
+                self._abort_if_unique_id_mismatch(reason="wrong_account")
+                return self.async_update_reload_and_abort(
+                    entry,
+                    # Keep a title the user chose
+                    title=(
+                        mask_phone(self._phone)
+                        if entry.title == mask_phone(old_phone)
+                        else entry.title
+                    ),
+                    data_updates={CONF_PHONE: self._phone, CONF_TOKENS: tokens.as_dict()},
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                USER_SCHEMA,
+                _typed_phone(user_input) or {CONF_PHONE: old_phone.removeprefix("0086")},
+            ),
+            errors=errors,
+            description_placeholders={"server_message": self._server_message},
+        )
+
+    async def _async_login_with_phone(
+        self, user_input: dict[str, Any], errors: dict[str, str]
+    ) -> TokenSet | None:
+        """Log in with the phone number and password from the form.
+
+        Sets the flow's phone number and unique ID.
+        """
+        try:
+            phone = normalize_phone(user_input[CONF_PHONE])
+        except ValueError:
+            errors[CONF_PHONE] = "invalid_phone"
+            return None
+        # Check before logging in: a second login would sign out the other
+        # entry that already uses this account.
+        self._async_abort_entries_match({CONF_PHONE: phone})
+        result = await self._async_login(phone, user_input[CONF_PASSWORD], errors)
+        if result is None:
+            return None
+        await self.async_set_unique_id(result.account_id or phone)
+        self._phone = phone
+        return result.tokens
 
     async def _async_login(
         self, phone: str, password: str, errors: dict[str, str]
@@ -248,6 +290,11 @@ class VolvoCarsCnConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_VEHICLE_NAMES: self._chosen_names,
             },
         )
+
+
+def _typed_phone(user_input: dict[str, Any] | None) -> dict[str, Any]:
+    """Keep the phone number when the form is shown again, but not the password."""
+    return {} if user_input is None else {CONF_PHONE: user_input[CONF_PHONE]}
 
 
 def _describe(err: Exception) -> str:

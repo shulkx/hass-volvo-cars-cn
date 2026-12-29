@@ -64,14 +64,14 @@ class Vehicle:
 
 
 def parse_vehicles(items: list[dict[str, Any]]) -> list[Vehicle]:
-    """Parse the car list. Items without a VIN are skipped; duplicates dropped."""
+    """Parse the car list and drop duplicates.
+
+    Raises ApiError if an item has no VIN: a car that is not on the list loses
+    its device, so a list that cannot be read completely must not count.
+    """
     vehicles: dict[str, Vehicle] = {}
     for item in items:
-        try:
-            vehicle = Vehicle.from_api(item)
-        except ApiError:
-            _LOGGER.debug("Skipping a car list item without VIN")
-            continue
+        vehicle = Vehicle.from_api(item)
         vehicles.setdefault(vehicle.vin, vehicle)
     return list(vehicles.values())
 
