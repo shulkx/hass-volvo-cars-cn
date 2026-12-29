@@ -42,9 +42,10 @@ DISCONNECT_GRACE: Final = 300
 # in the official app.
 DEFAULT_ENGINE_RUNTIME_MINUTES: Final = 8
 
-# How long to wait, in seconds, after a remote start command for the car to
-# report why it did not start. Reports normally follow within a second.
-ENGINE_START_REPORT_TIMEOUT: Final = 5
+# How long to wait, in seconds, after a command that starts the engine or the
+# climate control for the car to report why it did not start. Reports normally
+# follow within a second.
+START_REPORT_TIMEOUT: Final = 5
 
 # Longest ready-to-unlock window the integration accepts from the server
 # (the car gives two minutes), in case the deadline it sends is off.

@@ -15,6 +15,7 @@ from google.protobuf.message import Message
 
 from .proto import (
     availability_pb2,
+    battery_pb2,
     engine_remote_start_pb2,
     exterior_pb2,
     fuel_pb2,
@@ -22,6 +23,7 @@ from .proto import (
     invocation_pb2,
     location_pb2,
     odometer_pb2,
+    parking_climatization_pb2,
     pre_cleaning_pb2,
     preferences_pb2,
 )
@@ -65,6 +67,8 @@ class DataSource(StrEnum):
     LOCATION = "location"
     ODOMETER = "odometer"
     HEALTH = "health"
+    BATTERY = "battery"
+    PARKING_CLIMATE = "parking_climate"
 
 
 STATUS_METHODS: dict[DataSource, Method] = {
@@ -109,6 +113,17 @@ STATUS_METHODS: dict[DataSource, Method] = {
         "/services.vehiclestates.health.HealthService/GetHealth",
         health_pb2.GetHealthRequest,
         health_pb2.GetHealthResponse,
+    ),
+    DataSource.BATTERY: Method(
+        "/services.vehiclestates.battery.BatteryService/GetBattery",
+        battery_pb2.GetBatteryRequest,
+        battery_pb2.GetBatteryResponse,
+    ),
+    DataSource.PARKING_CLIMATE: Method(
+        "/services.vehiclestates.parkingclimatization.ParkingClimatizationService"
+        "/GetParkingClimatization",
+        parking_climatization_pb2.GetParkingClimatizationRequest,
+        parking_climatization_pb2.GetParkingClimatizationResponse,
     ),
 }
 

@@ -10,6 +10,7 @@ import struct
 
 from custom_components.volvo_cars_cn.api.proto import (
     availability_pb2,
+    battery_pb2,
     engine_remote_start_pb2,
     exterior_pb2,
     fuel_pb2,
@@ -17,6 +18,7 @@ from custom_components.volvo_cars_cn.api.proto import (
     invocation_pb2,
     location_pb2,
     odometer_pb2,
+    parking_climatization_pb2,
     pre_cleaning_pb2,
 )
 from custom_components.volvo_cars_cn.api.services import state_of
@@ -156,6 +158,58 @@ def test_pre_cleaning() -> None:
     assert p.error == pc.ERROR_TYPE_INTERRUPTED
 
 
+def test_battery() -> None:
+    data = stamp(1) + f_double(2, 64.0) + f_double(3, 18.5) + f_varint(4, 310) + f_varint(5, 95)
+    data += f_varint(6, 1) + f_varint(7, 1) + f_varint(10, 7200) + f_varint(11, 0)
+    data += f_double(12, 17.25) + f_double(13, 16.0) + f_varint(17, 2) + f_varint(26, 4)
+    b = battery_pb2.GetBatteryResponse.FromString(state_response(data)).battery
+    battery = battery_pb2.Battery
+    assert b.battery_charge_level_percentage == 64.0
+    assert (b.estimated_distance_to_empty_km, b.estimated_charging_time_to_full_minutes) == (310, 95)
+    assert b.charger_connection_status == battery.CHARGER_CONNECTION_STATUS_CONNECTED
+    assert b.charging_status == battery.CHARGING_STATUS_CHARGING
+    assert b.charging_power_watts == 7200
+    assert (
+        b.average_energy_consumption_kwh_per_100_km,
+        b.average_energy_consumption_kwh_per_100_km_automatic,
+        b.average_energy_consumption_kwh_per_100_km_since_charge,
+    ) == (18.5, 17.25, 16.0)
+    assert b.charging_type == battery.CHARGING_TYPE_AC
+    assert b.charger_power_status == battery.CHARGER_POWER_STATUS_PROVIDING_POWER
+    # A 0 the server sent is not a missing value
+    assert b.HasField("charging_current_amps")
+    assert not b.HasField("charging_voltage_volts")
+
+
+def test_parking_climatization() -> None:
+    data = stamp(1) + f_varint(2, 1) + f_varint(3, 25) + f_bytes(4, varint(3) + varint(2))
+    data += f_bytes(5, varint(2)) + f_varint(6, 2) + f_float(7, 8.5) + f_float(8, 21.0)
+    data += f_varint(9, 4) + f_varint(10, 3) + f_varint(11, 2) + f_varint(12, 1) + f_varint(13, 0)
+    data += f_bytes(14, f_varint(1, 10)) + f_varint(15, 2) + f_bytes(16, f_varint(1, 20))
+    p = parking_climatization_pb2.GetParkingClimatizationResponse.FromString(
+        state_response(data)
+    ).parking_climatization
+    pc = parking_climatization_pb2.ParkingClimatization
+    assert p.running_status == pc.RUNNING_STATUS_ON
+    assert p.runtime_left_minutes == 25
+    assert list(p.errors) == [pc.ERROR_TYPE_NOT_CONNECTED_TO_POWER, pc.ERROR_TYPE_BATTERY_LOW]
+    assert list(p.warnings) == [pc.WARNING_TYPE_RUN_TIME_NEARING_LIMIT]
+    assert p.ventilation == pc.VENTILATION_HEATING
+    assert (
+        p.current_compartment_temperature_celsius,
+        p.requested_compartment_temperature_celsius,
+    ) == (8.5, 21.0)
+    assert [
+        p.requested_front_left_seat,
+        p.requested_front_right_seat,
+        p.requested_rear_left_seat,
+        p.requested_rear_right_seat,
+        p.requested_steering_wheel_heating,
+    ] == [4, 3, 2, 1, 0]
+    assert p.start_reason == pc.START_REASON_REMOTE
+    assert (p.started_at.seconds, p.ending_at.seconds) == (10, 20)
+
+
 def test_health() -> None:
     data = stamp(1) + f_varint(2, 300) + f_varint(3, 90) + f_varint(4, 5000)
     data += f_varint(5, 1) + f_varint(8, 3) + f_varint(9, 3) + f_varint(13, 2)
@@ -185,6 +239,23 @@ def test_invocation_request() -> None:
     assert req.SerializeToString() == f_bytes(1, f_bytes(1, TEST_VIN)) + f_varint(2, 1)
     update = invocation_pb2.UpdateStatusRequest(request=invocation_pb2.InvocationRequest(vin=TEST_VIN))
     assert update.SerializeToString() == f_bytes(1, f_bytes(1, TEST_VIN))
+
+
+def test_climatization_start_request() -> None:
+    """Every setting is on the wire, also a 0."""
+    req = invocation_pb2.ClimatizationStartRequest(
+        request=invocation_pb2.InvocationRequest(vin=TEST_VIN),
+        start=True,
+        compartment_temperature_celsius=21.0,
+        front_right_seat=invocation_pb2.OFF,
+        front_left_seat=invocation_pb2.LEVEL3,
+        rear_right_seat=invocation_pb2.HEATING_INTENSITY_UNSPECIFIED,
+        rear_left_seat=invocation_pb2.LEVEL1,
+        steering_wheel=invocation_pb2.LEVEL2,
+    )
+    raw = f_bytes(1, f_bytes(1, TEST_VIN)) + f_varint(2, 1) + f_float(3, 21.0)
+    raw += f_varint(4, 1) + f_varint(5, 4) + f_varint(6, 0) + f_varint(7, 2) + f_varint(8, 3)
+    assert req.SerializeToString() == raw
 
 
 def test_invocation_response() -> None:

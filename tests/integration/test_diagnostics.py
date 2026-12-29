@@ -18,7 +18,15 @@ from custom_components.volvo_cars_cn.api.services import DataSource
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .conftest import TEST_PHONE, TEST_VIN, StreamHub, fuel, locked, setup_integration
+from .conftest import (
+    TEST_PHONE,
+    TEST_VIN,
+    StreamHub,
+    battery,
+    fuel,
+    locked,
+    setup_integration,
+)
 
 
 async def test_diagnostics(
@@ -33,6 +41,7 @@ async def test_diagnostics(
     message.id = "push-id"
     mock_api.push(DataSource.EXTERIOR, message)
     mock_api.push(DataSource.FUEL, fuel(40, 500))
+    mock_api.push(DataSource.BATTERY, battery(charging_power_watts=0))
     # A location as it would arrive, to check coordinates are removed. Negative,
     # so that the check below cannot match a timestamp by chance.
     mock_api.push(
@@ -58,6 +67,10 @@ async def test_diagnostics(
     assert vehicle["series_name"] == "XC60"
     assert vehicle["streams"]["exterior"]["state"] == "open"
     assert vehicle["state"]["fuel"]["fuel_amount_liters"] == 40.0
+    # A reported 0 shows up, a missing value does not
+    assert vehicle["state"]["battery"]["charging_power_watts"] == 0
+    assert "battery_charge_level_percentage" not in vehicle["state"]["battery"]
+    assert vehicle["engine_type"] is None
     assert vehicle["state"]["location"]["longitude"] == "**REDACTED**"
     assert vehicle["last_command"] is None
     assert vehicle["ready_to_unlock_until"] is None

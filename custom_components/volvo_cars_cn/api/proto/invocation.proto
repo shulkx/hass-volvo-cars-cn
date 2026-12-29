@@ -125,12 +125,13 @@ message EngineStartResponse {
 message ClimatizationStartRequest {
   InvocationRequest request = 1;
   bool start = 2;
-  float compartment_temperature_celsius = 3;
-  HeatingIntensity front_right_seat = 4;
-  HeatingIntensity front_left_seat = 5;
-  HeatingIntensity rear_right_seat = 6;
-  HeatingIntensity rear_left_seat = 7;
-  HeatingIntensity steering_wheel = 8;
+  // "optional" because the official app sends every setting, also a 0.
+  optional float compartment_temperature_celsius = 3;
+  optional HeatingIntensity front_right_seat = 4;
+  optional HeatingIntensity front_left_seat = 5;
+  optional HeatingIntensity rear_right_seat = 6;
+  optional HeatingIntensity rear_left_seat = 7;
+  optional HeatingIntensity steering_wheel = 8;
 }
 
 message ClimatizationStartResponse {

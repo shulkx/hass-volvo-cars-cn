@@ -1,4 +1,4 @@
-"""Doors, windows, hood, tailgate and sunroof; theft alarm; warnings."""
+"""Doors, windows, hood, tailgate and sunroof; theft alarm; charger; warnings."""
 
 from __future__ import annotations
 
@@ -17,7 +17,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VolvoConfigEntry
-from .api.proto import exterior_pb2, health_pb2
+from .api.capabilities import Capability
+from .api.proto import battery_pb2, exterior_pb2, health_pb2
 from .api.services import DataSource
 from .entity import VolvoEntity, VolvoEntityDescription, async_add_vehicle_entities
 
@@ -26,6 +27,8 @@ PARALLEL_UPDATES = 0
 Exterior = exterior_pb2.Exterior
 OpenStatus = Exterior.OpenStatus
 AlarmStatus = Exterior.AlarmStatus
+Battery = battery_pb2.Battery
+ConnectionStatus = Battery.ChargerConnectionStatus
 Health = health_pb2.Health
 LightWarning = Health.ExteriorLightWarning
 
@@ -113,6 +116,18 @@ def _single_warning(key: str) -> VolvoBinarySensorEntityDescription:
     return _warning(key, lambda health: _is_warning(getattr(health, key)))
 
 
+def _charger_connected(battery: Battery) -> bool | None:
+    """Unknown while the connection has a fault; the charging status shows that."""
+    if battery.charger_connection_status == ConnectionStatus.CHARGER_CONNECTION_STATUS_CONNECTED:
+        return True
+    if (
+        battery.charger_connection_status
+        == ConnectionStatus.CHARGER_CONNECTION_STATUS_DISCONNECTED
+    ):
+        return False
+    return None
+
+
 BINARY_SENSORS: tuple[VolvoBinarySensorEntityDescription, ...] = (
     _opening("front_left_door", BinarySensorDeviceClass.DOOR),
     _opening("front_right_door", BinarySensorDeviceClass.DOOR),
@@ -135,6 +150,15 @@ BINARY_SENSORS: tuple[VolvoBinarySensorEntityDescription, ...] = (
         device_class=BinarySensorDeviceClass.SAFETY,
         reported_fn=lambda exterior: _alarm_triggered(exterior) is not None,
         value_fn=_alarm_triggered,
+    ),
+    VolvoBinarySensorEntityDescription(
+        key="charger",
+        translation_key="charger",
+        source=DataSource.BATTERY,
+        capabilities=(Capability.TRACTION_BATTERY,),
+        device_class=BinarySensorDeviceClass.PLUG,
+        reported_fn=lambda battery: _charger_connected(battery) is not None,
+        value_fn=_charger_connected,
     ),
     _single_warning("brake_fluid_level_warning"),
     _single_warning("engine_coolant_level_warning"),
@@ -166,11 +190,11 @@ async def async_setup_entry(
 
 
 class VolvoBinarySensor(VolvoEntity, BinarySensorEntity):
-    """Something that is open, triggered or needs attention."""
+    """Something that is open, triggered, plugged in or needs attention."""
 
     entity_description: VolvoBinarySensorEntityDescription
 
     @property
     def is_on(self) -> bool | None:
-        """Open, triggered or a warning."""
+        """Open, triggered, plugged in or a warning."""
         return self.entity_description.value_fn(self.state_message)

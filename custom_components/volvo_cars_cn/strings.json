@@ -103,6 +103,13 @@
           "off": "Not triggered"
         }
       },
+      "charger": {
+        "name": "Charging cable",
+        "state": {
+          "on": "Connected",
+          "off": "Not connected"
+        }
+      },
       "brake_fluid_level_warning": {
         "name": "Brake fluid"
       },
@@ -174,6 +181,61 @@
       },
       "distance_to_empty": {
         "name": "Distance to empty"
+      },
+      "battery_level": {
+        "name": "Battery level"
+      },
+      "electric_range": {
+        "name": "Electric range"
+      },
+      "charging_status": {
+        "name": "Charging status",
+        "state": {
+          "not_plugged_in": "Not plugged in",
+          "charging": "Charging",
+          "smart_charging": "Smart charging",
+          "smart_charging_paused": "Smart charging paused",
+          "scheduled": "Scheduled",
+          "plugged_in": "Plugged in",
+          "done": "Done",
+          "discharging": "Discharging",
+          "interrupted": "Interrupted"
+        }
+      },
+      "charging_end_time": {
+        "name": "Charging end time"
+      },
+      "charging_power": {
+        "name": "Charging power"
+      },
+      "average_electric_consumption": {
+        "name": "Average electric consumption"
+      },
+      "average_electric_consumption_automatic": {
+        "name": "Average electric consumption (automatic)"
+      },
+      "average_electric_consumption_since_charge": {
+        "name": "Average electric consumption (since charge)"
+      },
+      "parking_climate_status": {
+        "name": "Remote climate status",
+        "state": {
+          "running": "Running",
+          "starting": "Starting",
+          "off": "Off",
+          "low_fuel": "Off: low fuel",
+          "low_battery": "Off: low battery",
+          "not_plugged_in": "Off: not plugged in",
+          "service_required": "Off: service required",
+          "fault": "Off: climate fault",
+          "temporarily_unavailable": "Off: temporarily unavailable",
+          "max_runtime": "Off: maximum run time reached",
+          "not_needed": "Off: already comfortable",
+          "other": "Off: unknown error"
+        }
+      },
+      "parking_climate_end_time": {
+        "name": "Remote climate end time"
       },
       "pre_cleaning_status": {
         "name": "Air purification status",
@@ -319,6 +381,9 @@
       },
       "engine_remote_start": {
         "name": "Remote start"
+      },
+      "parking_climate": {
+        "name": "Remote climate"
       }
     }
   },
@@ -430,6 +495,30 @@
     },
     "engine_start_other": {
       "message": "The car could not be started remotely and gave no specific reason."
+    },
+    "climate_start_low_fuel": {
+      "message": "The fuel level is too low to start the climate control."
+    },
+    "climate_start_low_battery": {
+      "message": "The battery is too low to start the climate control."
+    },
+    "climate_start_not_plugged_in": {
+      "message": "The climate control cannot start because the car is not charging. Connect the charging cable, start charging and try again."
+    },
+    "climate_start_service_required": {
+      "message": "The climate control cannot start because the car needs service."
+    },
+    "climate_start_fault": {
+      "message": "The climate control cannot start because of a fault."
+    },
+    "climate_start_temporarily_unavailable": {
+      "message": "The climate control is temporarily unavailable. Try again in a few minutes."
+    },
+    "climate_start_max_runtime": {
+      "message": "The climate control has reached its maximum run time."
+    },
+    "climate_start_other": {
+      "message": "The climate control could not be started and the car gave no specific reason."
     },
     "client_closed": {
       "message": "The integration was reloaded before the car confirmed the command. Check the car's state before trying again."

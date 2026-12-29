@@ -36,17 +36,38 @@ from .errors import (
     NotSupportedError,
     VolvoError,
 )
-from .proto import invocation_pb2
+from .proto import invocation_pb2, parking_climatization_pb2
 from .services import Invocation, Method
 
 _LOGGER = logging.getLogger(__name__)
 
 Status = invocation_pb2.Status
+ParkingClimatization = parking_climatization_pb2.ParkingClimatization
 
 COMMAND_TIMEOUT: Final = 120.0
 # After a final status, wait at most this long for the server to end the
 # stream before taking the final status as the result.
 FINAL_STATUS_GRACE: Final = 10.0
+
+# What the official app asks for as long as the car has not reported any settings.
+DEFAULT_CLIMATE_SETTINGS: Final = ParkingClimatization(
+    requested_compartment_temperature_celsius=20,
+    requested_front_left_seat=ParkingClimatization.HEATING_INTENSITY_OFF,
+    requested_front_right_seat=ParkingClimatization.HEATING_INTENSITY_OFF,
+    requested_rear_left_seat=ParkingClimatization.HEATING_INTENSITY_OFF,
+    requested_rear_right_seat=ParkingClimatization.HEATING_INTENSITY_OFF,
+    requested_steering_wheel_heating=ParkingClimatization.HEATING_INTENSITY_OFF,
+)
+
+# Heating settings of the start command and where the climate state has them.
+# The levels have the same values in both.
+CLIMATE_HEATING: Final = {
+    "front_left_seat": "requested_front_left_seat",
+    "front_right_seat": "requested_front_right_seat",
+    "rear_left_seat": "requested_rear_left_seat",
+    "rear_right_seat": "requested_rear_right_seat",
+    "steering_wheel": "requested_steering_wheel_heating",
+}
 
 IN_PROGRESS: Final = frozenset({Status.SENT, Status.RETRYING, Status.DELIVERED})
 
@@ -294,6 +315,32 @@ class VehicleCommands:
         """Stop a remote engine start (EngineStart with start=false)."""
         request = invocation_pb2.EngineStartRequest(request=self._base(), start=False)
         return await self._invoke(Invocation.ENGINE_START, request, **kwargs)
+
+    async def async_parking_climate_start(
+        self, state: ParkingClimatization, **kwargs: Any
+    ) -> CommandResult:
+        """Start the climate control with the settings the car last reported.
+
+        Like the official app, which has no settings of its own: it sends the
+        requested temperature and heating of the car's climate ``state`` back.
+        Why the car did not start is in that state, not in the answer.
+        """
+        settings = state if state.ListFields() else DEFAULT_CLIMATE_SETTINGS
+        heating: dict[str, Any] = {
+            name: getattr(settings, reported) for name, reported in CLIMATE_HEATING.items()
+        }
+        request = invocation_pb2.ClimatizationStartRequest(
+            request=self._base(),
+            start=True,
+            compartment_temperature_celsius=settings.requested_compartment_temperature_celsius,
+            **heating,
+        )
+        return await self._invoke(Invocation.CLIMATIZATION_START, request, **kwargs)
+
+    async def async_parking_climate_stop(self, **kwargs: Any) -> CommandResult:
+        """Stop the climate control."""
+        request = invocation_pb2.ClimatizationStopRequest(request=self._base())
+        return await self._invoke(Invocation.CLIMATIZATION_STOP, request, **kwargs)
 
     async def async_pre_cleaning(self, start: bool, **kwargs: Any) -> CommandResult:
         """Start or stop air purification."""

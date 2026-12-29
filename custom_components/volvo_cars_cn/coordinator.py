@@ -57,7 +57,10 @@ _LOGGER = logging.getLogger(__name__)
 
 # Sources that only some cars have. Not opened if the car lacks the function.
 SOURCE_CAPABILITIES: dict[DataSource, Capability] = {
+    DataSource.BATTERY: Capability.TRACTION_BATTERY,
     DataSource.ENGINE_REMOTE_START: Capability.ENGINE_REMOTE_START,
+    DataSource.FUEL: Capability.FUEL_TANK,
+    DataSource.PARKING_CLIMATE: Capability.PARKING_CLIMATE,
     DataSource.PRE_CLEANING: Capability.AIR_PURIFICATION,
 }
 
