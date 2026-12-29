@@ -14,6 +14,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VolvoConfigEntry
 from .api.coordinates import gcj02_to_wgs84
+from .api.proto import location_pb2
 from .api.services import DataSource
 from .entity import VolvoEntity, VolvoEntityDescription, async_add_vehicle_entities
 
@@ -50,6 +51,7 @@ class VolvoTracker(VolvoEntity, TrackerEntity):
     """The position where the car was last parked."""
 
     entity_description: VolvoTrackerEntityDescription
+    state_message: location_pb2.Location
 
     @property
     def _position(self) -> tuple[float, float] | None:

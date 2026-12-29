@@ -39,6 +39,7 @@ class Harness:
         self.messages: list[tuple[DataSource, object]] = []
         self.unsupported: list[DataSource] = []
         self.auth_failures: list[AuthenticationError] = []
+        self.disconnects: list[DataSource] = []
         self.stream = StatusStream(
             self.client,
             source,
@@ -46,6 +47,7 @@ class Harness:
             lambda src, msg: self.messages.append((src, msg)),
             on_unsupported=self.unsupported.append,
             on_auth_failed=self.auth_failures.append,
+            on_disconnected=self.disconnects.append,
             sleep=self.sleep,
             clock=self.client.clock,
             **kwargs,
@@ -147,6 +149,20 @@ async def test_errors_back_off_exponentially(code: grpc.StatusCode) -> None:
     assert h.sleep.delays == [2, 4, 8]
     assert h.stream.stats.last_end == code.name
     assert h.stream.stats.last_error == "boom"
+
+
+async def test_reports_a_broken_connection_but_not_a_normal_end() -> None:
+    """Every wait before a reopen counts; the reopen after a normal end does not."""
+    h = Harness()
+    h.call(exterior(LOCKED), Advance(120))
+    h.fail_open(rpc_error(grpc.StatusCode.UNAVAILABLE))
+    h.fail_open(OSError("no network"))
+    h.call(exterior(LOCKED), Advance(120))
+
+    await h.run_until_exhausted()
+
+    assert h.disconnects == [DataSource.EXTERIOR] * 2
+    assert len(h.messages) == 2
 
 
 async def test_gateway_reset_after_snapshot_reopens() -> None:

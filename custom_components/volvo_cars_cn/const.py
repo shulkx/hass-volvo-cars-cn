@@ -31,6 +31,13 @@ PLATFORMS: Final = [
 # app's transition timeout.
 CONFIRM_TIMEOUT: Final = 120
 
+# How often to look whether cars were added to the account or removed from it.
+VEHICLE_LIST_INTERVAL: Final = timedelta(hours=6)
+
+# How long the entities keep the last state while their stream cannot be
+# reopened, in seconds. Covers a restarting router, but not a real outage.
+DISCONNECT_GRACE: Final = 300
+
 # How long the engine runs after a remote start unless the user changes it, as
 # in the official app.
 DEFAULT_ENGINE_RUNTIME_MINUTES: Final = 8

@@ -115,7 +115,8 @@ STATUS_METHODS: dict[DataSource, Method] = {
 
 def status_request(source: DataSource, vin: str) -> Message:
     """Build the request for a state source."""
-    return STATUS_METHODS[source].request_type(vin=vin)
+    # Every state request has a "vin" field
+    return STATUS_METHODS[source].request_type(vin=vin)  # type: ignore[call-arg]
 
 
 def state_of(response: Message) -> Message:
@@ -128,7 +129,8 @@ def state_of(response: Message) -> Message:
     """
     if isinstance(response, location_pb2.LastParkedLocation):
         return response.location
-    return getattr(response, response.DESCRIPTOR.fields_by_number[3].name)
+    state: Message = getattr(response, response.DESCRIPTOR.fields_by_number[3].name)
+    return state
 
 
 # The nickname the user gave the car in the official app.

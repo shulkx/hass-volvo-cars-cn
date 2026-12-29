@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 import logging
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_time_interval
 
 from .api.account import AccountClient, Vehicle
 from .api.auth import IamClient, TokenManager, TokenSet
@@ -17,7 +19,13 @@ from .api.capabilities import VehicleCapabilities, async_get_capabilities
 from .api.client import GrpcClient, mask_vin
 from .api.errors import AuthenticationError, ServiceError, VolvoError
 from .api.rest import VehicleRestClient
-from .const import CONF_TOKENS, CONF_VEHICLE_NAMES, DOMAIN, PLATFORMS
+from .const import (
+    CONF_TOKENS,
+    CONF_VEHICLE_NAMES,
+    DOMAIN,
+    PLATFORMS,
+    VEHICLE_LIST_INTERVAL,
+)
 from .helpers import async_get_device_id
 from .coordinator import VolvoVehicleCoordinator
 
@@ -104,7 +112,63 @@ async def async_setup_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> boo
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     for coordinator in coordinators.values():
         coordinator.async_start()
+    entry.async_on_unload(_async_watch_vehicle_list(hass, entry, account))
     return True
+
+
+@callback
+def _async_watch_vehicle_list(
+    hass: HomeAssistant, entry: VolvoConfigEntry, account: AccountClient
+) -> CALLBACK_TYPE:
+    """Reload the entry when a car was added to the account or removed from it.
+
+    Setting up again adds the new car and removes the device of the old one.
+    That device takes its history and its HomeKit accessory with it, and a
+    missing car may be a glitch, so nothing happens until every missing car has
+    been missing twice in a row; a new car waits for that, too. If all cars are
+    gone, setting up fails and keeps the devices, which the user can delete.
+    """
+    missing_before: set[str] = set()
+
+    async def _async_check() -> None:
+        nonlocal missing_before
+        try:
+            listed = {vehicle.vin for vehicle in await account.async_get_vehicles()}
+        except AuthenticationError:
+            entry.async_start_reauth(hass)
+            return
+        except VolvoError as err:
+            _LOGGER.debug("Cannot check for new cars: %s", err)
+            return
+        known = set(entry.runtime_data.coordinators)
+        missing = known - listed
+        if listed != known and missing <= missing_before:
+            _LOGGER.info("The cars of the account changed, reloading")
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+        missing_before = missing
+
+    @callback
+    def _async_start_check(_now: datetime) -> None:
+        entry.async_create_background_task(hass, _async_check(), f"{DOMAIN} car list")
+
+    return async_track_time_interval(
+        hass, _async_start_check, VEHICLE_LIST_INTERVAL, cancel_on_shutdown=True
+    )
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: VolvoConfigEntry, device: dr.DeviceEntry
+) -> bool:
+    """Let the user delete a car that is no longer on the account.
+
+    That is only needed for the last car: the device stays while the car list
+    is empty, since that may be a glitch.
+    """
+    if entry.state is ConfigEntryState.LOADED:
+        return not any(
+            (DOMAIN, vin) in device.identifiers for vin in entry.runtime_data.coordinators
+        )
+    return entry.error_reason_translation_key == "no_vehicles"
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VolvoConfigEntry) -> bool:
@@ -139,7 +203,8 @@ async def _async_device_name(
 
     If the nickname cannot be read, the device keeps its current name.
     """
-    if name := entry.data.get(CONF_VEHICLE_NAMES, {}).get(vehicle.vin):
+    names: dict[str, str] = entry.data.get(CONF_VEHICLE_NAMES, {})
+    if name := names.get(vehicle.vin):
         return name
     try:
         nickname = await account.async_get_nickname(vehicle.vin)

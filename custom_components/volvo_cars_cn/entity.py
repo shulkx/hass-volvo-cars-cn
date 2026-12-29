@@ -250,8 +250,7 @@ class VolvoTargetEntity(VolvoEntity):
         translation_keys: Mapping[str, str] | None = None,
     ) -> None:
         """Send the command for ``target`` and show the transition."""
-        self._clear_target()
-        self._target = target
+        self._set_target(target)
         self.async_write_ha_state()
         result: CommandResult | None = None
         try:
@@ -293,11 +292,15 @@ class VolvoTargetEntity(VolvoEntity):
         self.async_write_ha_state()
 
     @callback
-    def _clear_target(self) -> None:
-        self._target = None
+    def _set_target(self, target: bool | None) -> None:
+        self._target = target
         if self._cancel_timeout is not None:
             self._cancel_timeout()
             self._cancel_timeout = None
+
+    @callback
+    def _clear_target(self) -> None:
+        self._set_target(None)
 
     @callback
     def _handle_coordinator_update(self) -> None:

@@ -6,8 +6,9 @@ rules:
   appropriate-polling:
     status: done
     comment: >-
-      State arrives over server-pushed streams. Only the driving journal is
-      polled, every hour and after the odometer changed.
+      State arrives over server-pushed streams. Only the driving journal
+      (every hour and after the odometer changed) and the car list (every six
+      hours) are polled.
   brands: done
   common-modules: done
   config-flow-test-coverage: done
@@ -41,18 +42,18 @@ rules:
     comment: There is no options flow.
   docs-installation-parameters: done
   entity-unavailable:
-    status: todo
+    status: done
     comment: >-
-      Entities are unavailable before the first state, for sources the car
-      does not support and after a stream lost the session. During a long
-      outage (stream in backoff) they keep the last state; this needs a grace
-      period. The last trip is unavailable after a failed read.
+      Unavailable before the first state, for sources the car does not
+      support, after a stream lost the session, and when a stream could not
+      be reopened for five minutes. The last trip is unavailable after a
+      failed read.
   integration-owner: done
   log-when-unavailable:
-    status: todo
+    status: done
     comment: >-
-      Entities keep the last reported state while a stream reconnects; stream
-      problems are only logged at debug level and shown in diagnostics.
+      Logged once per car and server when its first stream stays broken and
+      once when all are back; a lost login is logged once per car.
   parallel-updates: done
   reauthentication-flow: done
   test-coverage: done
@@ -82,8 +83,10 @@ rules:
     status: todo
     comment: No use cases section yet.
   dynamic-devices:
-    status: todo
-    comment: Cars bound to the account later only appear after reloading the entry.
+    status: done
+    comment: >-
+      The car list is read every six hours; the entry reloads when a car was
+      added.
   entity-category:
     status: done
     comment: >-
@@ -98,22 +101,20 @@ rules:
   entity-translations: done
   exception-translations: done
   icon-translations: done
-  reconfiguration-flow:
-    status: todo
-    comment: No reconfigure step yet.
+  reconfiguration-flow: done
   repair-issues:
     status: exempt
     comment: The only issue the user can fix is a lost login, handled by reauthentication.
   stale-devices:
-    status: todo
+    status: done
     comment: >-
-      Unbound cars are removed on reload, except the last one: an empty car
-      list may be a glitch, so the device is kept and setup retried. This
-      needs a way to delete a device by hand.
+      Unbound cars are removed once they are missing twice in a row, or on a
+      reload. An empty car list may be a glitch, so the devices stay then; the
+      user can delete them by hand.
 
   # Platinum
   async-dependency: done
   inject-websession: done
   strict-typing:
-    status: todo
-    comment: mypy does not run in CI yet.
+    status: done
+    comment: mypy runs in strict mode in CI.

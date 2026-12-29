@@ -93,7 +93,9 @@ class StatusStream:
     """Keeps one state stream of one car open.
 
     ``on_message`` gets every message (snapshots and pushes) and must not
-    block. Run ``async_run`` as a background task, or use start/async_stop.
+    block. ``on_disconnected`` is called each time the stream has to wait
+    before it reopens; the next message means the connection is back. Run
+    ``async_run`` as a background task, or use start/async_stop.
     """
 
     def __init__(
@@ -105,6 +107,7 @@ class StatusStream:
         *,
         on_unsupported: Callable[[DataSource], None] | None = None,
         on_auth_failed: Callable[[AuthenticationError], None] | None = None,
+        on_disconnected: Callable[[DataSource], None] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
         stall_timeout: float = STALL_TIMEOUT,
@@ -117,6 +120,7 @@ class StatusStream:
         self._on_message = on_message
         self._on_unsupported = on_unsupported
         self._on_auth_failed = on_auth_failed
+        self._on_disconnected = on_disconnected
         self._sleep = sleep
         self._clock = clock
         self._stall_timeout = stall_timeout
@@ -202,6 +206,8 @@ class StatusStream:
                     "%s ended (%s, %s) after %.1f s; reopening in %.0f s",
                     self._log_name, self.stats.last_end, self.stats.last_error, lived, delay,
                 )
+                if self._on_disconnected is not None:
+                    self._on_disconnected(self._source)
                 await self._sleep(delay)
                 self.stats.next_retry_in = None
         finally:
@@ -211,7 +217,7 @@ class StatusStream:
     def _auth_failed(self, err: AuthenticationError) -> None:
         self.stats.state = StreamState.AUTH_FAILED
         self.stats.last_error = str(err)
-        _LOGGER.warning("%s stopped: authentication failed: %s", self._log_name, err)
+        _LOGGER.debug("%s stopped: authentication failed: %s", self._log_name, err)
         if self._on_auth_failed is not None:
             self._on_auth_failed(err)
 

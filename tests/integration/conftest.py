@@ -185,12 +185,14 @@ class FakeStream:
         *,
         on_unsupported: Callable[[DataSource], None],
         on_auth_failed: Callable[[AuthenticationError], None],
+        on_disconnected: Callable[[DataSource], None],
     ) -> None:
         self.source = source
         self.vin = vin
         self.on_message = on_message
         self.on_unsupported = on_unsupported
         self.on_auth_failed = on_auth_failed
+        self.on_disconnected = on_disconnected
         self.stats = StreamStats()
         self.running = False
         self.cancelled = False

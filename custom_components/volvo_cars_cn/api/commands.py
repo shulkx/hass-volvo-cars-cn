@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import logging
 import time
-from typing import Final
+from typing import Any, Final
 
 import grpc
 from google.protobuf.message import Message
@@ -77,7 +77,9 @@ def _status_name(status: int) -> str:
 
 
 def _invocation_response(message: Message) -> invocation_pb2.InvocationResponse:
-    return message.response  # type: ignore[attr-defined]
+    # Every command answer has a "response" field
+    response: invocation_pb2.InvocationResponse = message.response  # type: ignore[attr-defined]
+    return response
 
 
 async def async_invoke(
@@ -203,7 +205,7 @@ class VehicleCommands:
     def _base(self) -> invocation_pb2.InvocationRequest:
         return invocation_pb2.InvocationRequest(vin=self._vin)
 
-    async def _invoke(self, method: Method, request: Message, **kwargs) -> CommandResult:
+    async def _invoke(self, method: Method, request: Message, **kwargs: Any) -> CommandResult:
         sent_at = time.time()
         statuses: list[str] = []
 
@@ -235,7 +237,7 @@ class VehicleCommands:
         record("SUCCESS", result.response)
         return result
 
-    async def async_lock(self, *, reduced_guard: bool = False, **kwargs) -> CommandResult:
+    async def async_lock(self, *, reduced_guard: bool = False, **kwargs: Any) -> CommandResult:
         """Lock.
 
         A door left open ends in INVOCATION_SPECIFIC_ERROR, or on some cars in
@@ -245,7 +247,7 @@ class VehicleCommands:
         request = invocation_pb2.LockRequest(request=self._base(), lock_type=lock_type)
         return await self._invoke(Invocation.LOCK, request, **kwargs)
 
-    async def async_unlock(self, *, trunk_only: bool = False, **kwargs) -> CommandResult:
+    async def async_unlock(self, *, trunk_only: bool = False, **kwargs: Any) -> CommandResult:
         """Unlock. On success, response.ready_to_unlock_until may be set."""
         unlock_type = (
             invocation_pb2.UNLOCK_TYPE_TRUNK_ONLY
@@ -258,13 +260,13 @@ class VehicleCommands:
     async def async_honk_flash(
         self,
         kind: invocation_pb2.HonkFlashType = invocation_pb2.HONK_AND_FLASH,
-        **kwargs,
+        **kwargs: Any,
     ) -> CommandResult:
         """Honk and/or flash."""
         request = invocation_pb2.HonkFlashRequest(request=self._base(), honk_flash_type=kind)
         return await self._invoke(Invocation.HONK_FLASH, request, **kwargs)
 
-    async def async_engine_start(self, runtime_minutes: int, **kwargs) -> CommandResult:
+    async def async_engine_start(self, runtime_minutes: int, **kwargs: Any) -> CommandResult:
         """Start the engine remotely for the given minutes (the app offers 1 to 15).
 
         Why the car did not start is in the error field of its remote start
@@ -275,28 +277,28 @@ class VehicleCommands:
         )
         return await self._invoke(Invocation.ENGINE_START, request, **kwargs)
 
-    async def async_engine_stop(self, **kwargs) -> CommandResult:
+    async def async_engine_stop(self, **kwargs: Any) -> CommandResult:
         """Stop a remote engine start (EngineStart with start=false)."""
         request = invocation_pb2.EngineStartRequest(request=self._base(), start=False)
         return await self._invoke(Invocation.ENGINE_START, request, **kwargs)
 
-    async def async_pre_cleaning(self, start: bool, **kwargs) -> CommandResult:
+    async def async_pre_cleaning(self, start: bool, **kwargs: Any) -> CommandResult:
         """Start or stop air purification."""
         request = invocation_pb2.PreCleaningRequest(request=self._base(), start=start)
         return await self._invoke(Invocation.PRE_CLEANING, request, **kwargs)
 
-    async def async_update_status(self, **kwargs) -> CommandResult:
+    async def async_update_status(self, **kwargs: Any) -> CommandResult:
         """Ask the car to report its state now. Wakes the car: send only on demand."""
         request = invocation_pb2.UpdateStatusRequest(request=self._base())
         return await self._invoke(Invocation.UPDATE_STATUS, request, **kwargs)
 
-    async def async_windows(self, open_all: bool, **kwargs) -> CommandResult:
+    async def async_windows(self, open_all: bool, **kwargs: Any) -> CommandResult:
         """Open or close all windows; the command cannot pick single ones."""
         control = invocation_pb2.OPEN_ALL if open_all else invocation_pb2.CLOSE_ALL
         request = invocation_pb2.WindowControlRequest(request=self._base(), windows_control=control)
         return await self._invoke(Invocation.WINDOW_CONTROL, request, **kwargs)
 
-    async def async_tailgate(self, open_tailgate: bool, **kwargs) -> CommandResult:
+    async def async_tailgate(self, open_tailgate: bool, **kwargs: Any) -> CommandResult:
         """Open or close the tailgate. The official app only opens it."""
         control = (
             invocation_pb2.OPEN_TAILGATE if open_tailgate else invocation_pb2.CLOSE_TAILGATE

@@ -118,6 +118,32 @@ async def test_openings(
     assert tailgate.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.OPENING
 
 
+async def test_last_report(
+    hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
+) -> None:
+    """The time of the car's last report, which other states do not change."""
+    await setup_integration(hass, mock_config_entry)
+    entity_id = "sensor.volvo_xc60_last_report"
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    mock_api.push(DataSource.EXTERIOR, locked())
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+    report = locked()
+    report.exterior.timestamp.CopyFrom(at(STARTED))
+    mock_api.push(DataSource.EXTERIOR, report)
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state.state == "2026-01-01T08:00:00+00:00"
+    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TIMESTAMP
+
+    # Air purification reports on its own: the doors are as old as before
+    mock_api.push(DataSource.PRE_CLEANING, INTERRUPTED)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "2026-01-01T08:00:00+00:00"
+
+
 async def test_fuel(
     hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
 ) -> None:

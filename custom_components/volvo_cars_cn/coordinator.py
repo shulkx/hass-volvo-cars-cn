@@ -29,13 +29,14 @@ from .api.capabilities import Capability, VehicleCapabilities
 from .api.client import GrpcClient, mask_vin
 from .api.commands import VehicleCommands
 from .api.errors import AuthenticationError, VolvoError
-from .api.proto import exterior_pb2
+from .api.proto import exterior_pb2, odometer_pb2, timestamp_pb2
 from .api.rest import VehicleRestClient
-from .api.services import DataSource, state_of
+from .api.services import STATUS_METHODS, DataSource, Host, state_of
 from .api.streams import StatusStream
 from .api.trips import Trip, async_get_last_trip
 from .const import (
     DEFAULT_ENGINE_RUNTIME_MINUTES,
+    DISCONNECT_GRACE,
     DOMAIN,
     READY_TO_UNLOCK_MAX,
     TRIP_REFRESH_DELAY,
@@ -55,7 +56,8 @@ SOURCE_CAPABILITIES: dict[DataSource, Capability] = {
 
 type VehicleData = dict[DataSource, Message]
 
-UNLOCKED = exterior_pb2.Exterior.LockStatus.LOCK_STATUS_UNLOCKED
+Exterior = exterior_pb2.Exterior
+Odometer = odometer_pb2.Odometer
 
 
 class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
@@ -98,6 +100,10 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
         # Sources whose stream stopped because the session was lost. Their
         # state is stale until the user signs in again, which reloads the entry.
         self.auth_failed: set[DataSource] = set()
+        # Sources whose stream could not be reopened for DISCONNECT_GRACE, and
+        # the timers of those that broke more recently.
+        self.disconnected: set[DataSource] = set()
+        self._cancel_grace: dict[DataSource, CALLBACK_TYPE] = {}
         self.data = {}
         self.streams = {
             source: StatusStream(
@@ -107,6 +113,7 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
                 self._async_on_message,
                 on_unsupported=self._async_on_unsupported,
                 on_auth_failed=partial(self._async_on_auth_failed, source),
+                on_disconnected=self._async_on_disconnected,
             )
             for source in DataSource
             if (capability := SOURCE_CAPABILITIES.get(source)) is None
@@ -142,6 +149,8 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
     async def async_stop(self) -> None:
         """Cancel the state streams and wait until they are closed."""
         self._async_clear_trip_refresh()
+        while self._cancel_grace:
+            self._cancel_grace.popitem()[1]()
         tasks, self._tasks = self._tasks, []
         for task in tasks:
             task.cancel()
@@ -194,9 +203,9 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
         self.ready_to_unlock_until = None
         self._ready_to_unlock_since = None
 
-    def _ends_ready_to_unlock(self, exterior: Message) -> bool:
+    def _ends_ready_to_unlock(self, exterior: Exterior) -> bool:
         """Whether this exterior state shows the ready-to-unlock window is over."""
-        if exterior.central_lock == UNLOCKED:
+        if exterior.central_lock == Exterior.LockStatus.LOCK_STATUS_UNLOCKED:
             return True  # the tailgate handle was pulled
         # A snapshot of a reopened stream carries the time of an older report.
         return (
@@ -213,34 +222,52 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
         """Whether current state for this source is available.
 
         False before the first message, when the car does not support the
-        source, and after its stream stopped on a lost session. While a
-        stream reconnects, the last state stays available.
+        source, after its stream stopped on a lost session, and when it could
+        not be reopened for DISCONNECT_GRACE. Until then the last state stays
+        available while a stream reconnects.
         """
+        return source in self.data and self._is_connected(source)
+
+    def _is_connected(self, source: DataSource) -> bool:
         return (
-            source in self.data
-            and source not in self.unsupported
+            source not in self.unsupported
             and source not in self.auth_failed
+            and source not in self.disconnected
         )
+
+    @property
+    def is_connected(self) -> bool:
+        """Whether commands can reach their server: any of its streams works."""
+        return any(
+            self._is_connected(source)
+            for source in self.streams
+            if STATUS_METHODS[source].host is Host.STATUS
+        )
+
+    def _has_disconnected(self, host: Host) -> bool:
+        return any(STATUS_METHODS[source].host is host for source in self.disconnected)
 
     @callback
     def _async_on_message(self, source: DataSource, message: Message) -> None:
         state = state_of(message)
+        self._async_on_connected(source)
         if (
-            source is DataSource.EXTERIOR
+            isinstance(state, Exterior)
             and self.ready_to_unlock_until is not None
             and self._ends_ready_to_unlock(state)
         ):
             self._async_clear_ready_to_unlock()
-        if source is DataSource.ODOMETER:
+        if isinstance(state, Odometer):
             self._async_on_odometer(state)
         self.async_set_updated_data({**self.data, source: state})
 
     @callback
-    def _async_on_odometer(self, odometer: Message) -> None:
+    def _async_on_odometer(self, odometer: Odometer) -> None:
         """Read the driving journal soon after the car reports it has been driven."""
         previous = self.data.get(DataSource.ODOMETER)
         if (
-            previous is None  # the journal is read at startup anyway
+            # The journal is read at startup anyway
+            not isinstance(previous, Odometer)
             or previous.odometer_meters == odometer.odometer_meters
             or self.capabilities.supports(Capability.DRIVING_JOURNAL) is False
         ):
@@ -267,7 +294,47 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
             self._cancel_trip_refresh = None
 
     @callback
+    def _async_on_disconnected(self, source: DataSource) -> None:
+        """The stream broke. Give it some time before its state counts as lost."""
+        if source not in self.disconnected and source not in self._cancel_grace:
+            self._cancel_grace[source] = async_call_later(
+                self.hass, DISCONNECT_GRACE, partial(self._async_grace_over, source)
+            )
+
+    @callback
+    def _async_grace_over(self, source: DataSource, _now: datetime) -> None:
+        del self._cancel_grace[source]
+        host = STATUS_METHODS[source].host
+        if not self._has_disconnected(host):  # log once per server, not per source
+            stats = self.streams[source].stats
+            _LOGGER.info(
+                "%s: no connection to the %s server for %s minutes, entities become"
+                " unavailable (%s: %s)",
+                self.name,
+                host.name.lower(),
+                DISCONNECT_GRACE // 60,
+                source,
+                stats.last_error or stats.last_end,
+            )
+        self.disconnected.add(source)
+        self.async_update_listeners()
+
+    @callback
+    def _async_on_connected(self, source: DataSource) -> None:
+        """The server answered for this source."""
+        if (cancel := self._cancel_grace.pop(source, None)) is not None:
+            cancel()
+        if source in self.disconnected:
+            self.disconnected.remove(source)
+            host = STATUS_METHODS[source].host
+            if not self._has_disconnected(host):
+                _LOGGER.info(
+                    "%s: connected to the %s server again", self.name, host.name.lower()
+                )
+
+    @callback
     def _async_on_unsupported(self, source: DataSource) -> None:
+        self._async_on_connected(source)
         self.unsupported.add(source)
         self.async_update_listeners()
 
@@ -275,6 +342,9 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
     def _async_on_auth_failed(
         self, source: DataSource, err: AuthenticationError
     ) -> None:
+        self._async_on_connected(source)
+        if not self.auth_failed:  # log once, not for every source
+            _LOGGER.warning("%s: the login is no longer valid: %s", self.name, err)
         self.auth_failed.add(source)
         self.async_update_listeners()
         self.config_entry.async_start_reauth(self.hass)
@@ -327,6 +397,6 @@ class VolvoTripCoordinator(DataUpdateCoordinator[Trip | None]):
         return trip
 
 
-def _car_time(timestamp: Message) -> datetime:
+def _car_time(timestamp: timestamp_pb2.Timestamp) -> datetime:
     """A time the car reported."""
     return datetime.fromtimestamp(timestamp.seconds + timestamp.nanos / 1e9, UTC)

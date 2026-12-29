@@ -42,6 +42,7 @@ async def async_get_config_entry_diagnostics(
                 "model_year": vehicle.model_year,
                 "capabilities": coordinator.capabilities.supported,
                 "unsupported": sorted(coordinator.unsupported),
+                "disconnected": sorted(coordinator.disconnected),
                 "last_command": (
                     None
                     if (command := coordinator.commands.last_command) is None

@@ -126,12 +126,15 @@ class GrpcClient:
 
     async def async_open_stream(
         self, method: Method, request: Message, vin: str, *, timeout: float | None = None
-    ) -> grpc.aio.UnaryStreamCall:
+    ) -> grpc.aio.UnaryStreamCall[Message, Message]:
         """Start a server-streaming call. The caller must cancel it when done."""
         if not method.server_streaming:
             raise ValueError(f"{method.path} is not server streaming")
         metadata = await self._metadata(method, vin)
-        return self._multicallable(method)(request, metadata=metadata, timeout=timeout)
+        call: grpc.aio.UnaryStreamCall[Message, Message] = self._multicallable(method)(
+            request, metadata=metadata, timeout=timeout
+        )
+        return call
 
     async def async_call(
         self, method: Method, request: Message, vin: str, *, timeout: float = UNARY_TIMEOUT
@@ -143,7 +146,7 @@ class GrpcClient:
             started = self.monotonic()
             metadata = await self._metadata(method, vin)
             try:
-                return await self._multicallable(method)(
+                response: Message = await self._multicallable(method)(
                     request, metadata=metadata, timeout=timeout
                 )
             except asyncio.CancelledError:
@@ -160,6 +163,7 @@ class GrpcClient:
                 if code in NOT_SUPPORTED_CODES:
                     raise NotSupportedError(f"{method.name}: {err.details()}") from err
                 raise ServiceError(f"{method.name}: {code.name} {err.details()}", code=code) from err
+            return response
         raise AssertionError("unreachable")
 
     async def async_close(self) -> None:

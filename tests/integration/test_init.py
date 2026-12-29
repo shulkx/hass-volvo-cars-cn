@@ -15,10 +15,19 @@ from custom_components.volvo_cars_cn.api.errors import (
     ServiceError,
 )
 from custom_components.volvo_cars_cn.api.services import DataSource
-from custom_components.volvo_cars_cn.const import CONF_TOKENS, CONF_VEHICLE_NAMES, DOMAIN
+from custom_components.volvo_cars_cn.const import (
+    CONF_PHONE,
+    CONF_TOKENS,
+    CONF_VEHICLE_NAMES,
+    DOMAIN,
+)
 from homeassistant.components.lock import LockState
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
+    ConfigEntryState,
+)
+from homeassistant.const import ATTR_ENTITY_ID, CONF_PASSWORD, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -220,6 +229,52 @@ async def test_stream_auth_failure_starts_reauth(
     assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
     assert hass.states.get("sensor.volvo_xc60_fuel_amount").state == STATE_UNAVAILABLE
     assert hass.states.get("lock.volvo_xc60_lock").state == LockState.LOCKED
+
+
+async def test_session_lost_while_reconfiguring(
+    hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
+) -> None:
+    """Home Assistant asks for the password once the user closes the dialog."""
+    await setup_integration(hass, mock_config_entry)
+    flows = hass.config_entries.flow
+
+    # Closing the dialog while all is well asks for nothing
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    flows.async_abort(result["flow_id"])
+    await hass.async_block_till_done()
+    assert flows.async_progress() == []
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    mock_api.get(DataSource.FUEL).on_auth_failed(AuthenticationError("revoked"))
+    await hass.async_block_till_done()
+    assert [flow["context"]["source"] for flow in flows.async_progress()] == [
+        SOURCE_RECONFIGURE
+    ]
+
+    flows.async_abort(result["flow_id"])
+    await hass.async_block_till_done()
+    assert [flow["context"]["source"] for flow in flows.async_progress()] == [SOURCE_REAUTH]
+
+
+async def test_reconfigure_after_the_session_was_lost(
+    hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
+) -> None:
+    """The same phone number with a new password: loaded again, nothing to ask."""
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    mock_api.get(DataSource.FUEL).on_auth_failed(AuthenticationError("revoked"))
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PHONE: "13800138000", CONF_PASSWORD: "new"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["reason"] == "reconfigure_successful"
+    assert hass.config_entries.flow.async_progress() == []
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_api.push(DataSource.FUEL, fuel(40, 500))
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.volvo_xc60_fuel_amount").state == "40.0"
 
 
 async def test_unsupported_source(

@@ -32,6 +32,18 @@
         "data_description": {
           "password": "The password is only used to log in and is not stored."
         }
+      },
+      "reconfigure": {
+        "title": "Change the login",
+        "description": "Log in again after your phone number or password changed. It has to be the same account; the cars, their entities and their history stay.\n\nLogging in here signs the phone app out.",
+        "data": {
+          "phone": "Phone number",
+          "password": "Password"
+        },
+        "data_description": {
+          "phone": "Mainland China mobile number, with or without +86.",
+          "password": "The password is only used to log in and is not stored."
+        }
       }
     },
     "error": {
@@ -45,7 +57,8 @@
       "already_configured": "This account is already set up.",
       "no_vehicles": "No cars are bound to this account.",
       "reauth_successful": "Logged in again.",
-      "wrong_account": "This is a different account than the one set up before."
+      "wrong_account": "This is a different account than the one set up before. To use it as well, add the integration again.",
+      "reconfigure_successful": "Logged in again."
     }
   },
   "entity": {
@@ -238,6 +251,9 @@
           "stolen_vehicle_tracking": "Stolen vehicle tracking",
           "service_mode": "Service mode"
         }
+      },
+      "last_report": {
+        "name": "Last report"
       },
       "usage_mode": {
         "name": "Usage mode",
