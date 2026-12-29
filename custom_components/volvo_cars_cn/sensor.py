@@ -206,16 +206,17 @@ def _number(
 ) -> VolvoSensorEntityDescription:
     """Describe a number the car reports.
 
-    A missing number and 0 look the same on the wire, so 0 counts as a value
-    as long as the car reported anything for this source. Some numbers are
-    sent in single precision; rounding hides the digits that adds.
+    A missing number and 0 look the same on the wire, and the car sometimes
+    leaves numbers out of a report. So 0 is unknown: none of these is 0 for
+    long, and statistics would take it for a reset or a real value. Some
+    numbers are sent in single precision; rounding hides the digits that adds.
     """
     name = field or key
     return VolvoSensorEntityDescription(
         key=key,
         translation_key=key,
         source=source,
-        value_fn=lambda state: round(getattr(state, name), 2) if state.ListFields() else None,
+        value_fn=lambda state: round(getattr(state, name), 2) or None,
         **kwargs,
     )
 
@@ -253,7 +254,6 @@ def _tyre_pressure(wheel: str) -> VolvoSensorEntityDescription:
 
 
 SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
-    # Empty fuel data is unknown, not 0 L
     _number(
         "fuel_amount",
         DataSource.FUEL,
@@ -272,7 +272,8 @@ SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfLength.KILOMETERS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
-        value_fn=lambda fuel: fuel.distance_to_empty_km if fuel.ListFields() else None,
+        # The official app shows no range for 0 either
+        value_fn=lambda fuel: fuel.distance_to_empty_km or None,
     ),
     VolvoSensorEntityDescription(
         key="pre_cleaning_status",

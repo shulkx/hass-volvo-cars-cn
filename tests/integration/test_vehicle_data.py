@@ -115,8 +115,11 @@ async def test_odometer(
         odometer(odometer_meters=45_678_900, trip_meter_automatic_km=3.5),
     )
     assert hass.states.get(f"{CAR}_trip_meter_automatic").state == "3.5"
-    # The trip meter was just reset
-    assert hass.states.get(f"{CAR}_trip_meter_manual").state == "0.0"
+    # Left out of this report. As 0 it would count as a reset, and the
+    # statistics would add the whole distance once it is reported again.
+    assert hass.states.get(f"{CAR}_trip_meter_manual").state == STATE_UNKNOWN
+    assert hass.states.get(f"{CAR}_average_speed").state == STATE_UNKNOWN
+    assert hass.states.get(f"{CAR}_odometer").state == "45678.9"
 
 
 async def test_average_fuel_consumption(
