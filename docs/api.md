@@ -103,12 +103,23 @@
 | `services.vehiclestates.precleaning.PreCleaningService/GetPreCleaning` | 运行状态 6（1 运行 / 2 关闭 / 3 等待）；启动原因 7（1 远程 / 2 车内手动）；开始 4；预计结束 5；剩余分钟 11；错误 13（1 一般错误 / 2 被中断）。定义里还有：上个周期完成 2、测量时间 3、上个周期有效 8 | 不发 AQI（9）和 PM2.5（10），实测也没发过 2、3、8。没有字段 12。从没运行过时数据为空；运行过一次以后，一直返回最后一个周期。用指令停止后错误为空（实测一次）；车端提前结束时错误为 2，并一直留在最后一个周期里。官方 App 只在状态时间后 30 秒内显示「运行中断」，之后显示「未运行」 |
 | `services.vehiclestates.health.HealthService/GetHealth` | 距保养小时 2、天数 3、公里 4；保养提醒 5；制动液 6、冷却液 7、机油 8；四轮胎压警告 9–12；玻璃水 13；灯光警告 14–28 和 30–37（没有 29）；12 V 电池警告 38；四轮胎压 kPa 39–42 | 实测车辆不发胎压 kPa、灯光警告、12 V 电池警告。天数不是每天更新。车上报时会推送（实测），集成用这个 |
 | `services.vehiclestates.health.HealthService/GetLatestHealth` | 同上 | 一元调用，旧版官方 App 用；新版改用上面的流 |
-| `services.vehiclestates.battery.BatteryService/GetBattery` | — | 汽油车为空 |
-| `services.vehiclestates.parkingclimatization.ParkingClimatizationService/GetParkingClimatization` | 驻车空调状态 2 | 实测车辆不支持远程空调 |
+| `services.vehiclestates.battery.BatteryService/GetBattery` | 电量 % 2；续航公里 4、英里 8；充满分钟数 5；充电枪连接 6；充电状态 7；充电功率（瓦）10；充电电流（安）11；平均电耗（kWh/100 km）：手动 3、自动 12、上次充电后 13 | 汽油车为空。没有在新能源车上实测，见下文「电量和充电」 |
+| `services.vehiclestates.parkingclimatization.ParkingClimatizationService/GetParkingClimatization` | 运行状态 2（1 运行 / 2 关闭 / 3 等待）；剩余分钟 3；错误 4（可以有多个）；警告 5；通风 6；车内温度 7；设定温度 8；座椅加热 9–12（左前、右前、左后、右后）；方向盘加热 13；开始 14；启动原因 15；预计结束 16 | 实测车辆不支持远程空调，只回状态 2（关闭）。见下文「远程空调」 |
 | `dtlinternet.DtlInternetService/StreamLastParkedLocations`（位置主机，请求 `{1: VIN}`） | VIN 1；位置 2 `{1: 经度, 2: 纬度, 3: 时间}` | 最近一次停车的位置，和行车日志里最后一段行程的终点一致（实测）。新版官方 App 用这个，集成也用这个。坐标是 GCJ-02，集成里转换成 WGS-84 |
 | `dtlinternet.DtlInternetService/StreamLastKnownLocations`（位置主机，请求 `{1: VIN}`） | 经度 2、纬度 3。定义里还有：VIN 1；时间戳 4（uint64，单位未确认）；位置 5 `{1: 经度, 2: 纬度, 3: 时间}` | 旧版官方 App 用。坐标是 GCJ-02 |
 | `voc_subscriptions.VocSubscriptions/GetPremiumSubscription`（请求 `{1: VIN}`） | 订阅类型、起止日期 | 一元调用 |
 | `car_preferences.CarPreferences/GetPreferences`（请求 `{1: VIN}`） | `{1: {1: 车辆昵称}}` | 一元调用。昵称是用户在 App 里给车起的名字，集成用它做设备名。`UpdatePreferences` 改昵称（`{1: VIN, 2: {1: 昵称}}`），集成不用 |
+
+### 电量和充电
+
+按官方 App 的定义和做法整理，没有在新能源车上实测。
+
+- 服务端会把 0 明确发出来，所以「车没上报」和「值是 0」能分开。App 对没上报的值显示「--」。
+- 充电枪连接（6）：1 已连接 / 2 未连接 / 3 故障。
+- 充电状态（7）：1 充电中 / 2 空闲 / 3 已预约 / 4 放电 / 5 错误 / 6 智能充电 / 7 已完成 / 8 智能充电暂停。App 先看充电枪：未连接显示「未插枪」，故障显示「充电中断」，已连接才看充电状态；空闲显示「已插枪」，两种智能充电没有对应的文字。
+- 充满分钟数（5）：App 只在充电中显示，加上当前时间，写成「预计完成于」。车设了充电上限时，这个时间算到上限还是算到充满，还不知道。
+- 平均电耗和油耗一样分三种：手动清零后、上次行程（自动）、上次充电后，各看一个能力标志，见「能力表」。
+- 定义里还有：充电类型 17（1 无 / 2 交流 / 3 直流 / 4 无线）、充电电压 18、充电桩供电状态 26、总能耗 14–16 及其分项 20–25、到目标里程和最低电量的分钟数 9 和 19。App 不用。
 
 国内没有部署（返回 gRPC 12，消息 `RNF`）：
 
@@ -135,7 +146,7 @@
 | `EngineStart` | 2：启动（bool）；3：运行分钟数（uint32） | 停止发动机也用这个方法：`start: false`，不带分钟数。官方 App 可选 1–15 分钟，默认 8 分钟 |
 | `UpdateStatus` | 无 | 让车立刻上报一次状态 |
 | `PreCleaning` | 2：true 启动 / false 停止 | |
-| `ClimatizationStart` | 2：启动；3：车内温度（float，摄氏度）；4–7：右前、左前、右后、左后座椅加热；8：方向盘加热 | 加热档位 1 关、2–4 一到三档。实测车辆返回 gRPC 9「Remote climate start is not supported by car」 |
+| `ClimatizationStart` | 2：启动（固定为 true）；3：车内温度（float，摄氏度）；4–7：右前、左前、右后、左后座椅加热；8：方向盘加热 | 加热档位 1 关、2–4 一到三档。要带哪些值见下文「远程空调」。实测车辆返回 gRPC 9「Remote climate start is not supported by car」 |
 | `ClimatizationStop` | 无 | 同上 |
 
 官方 App 的指令定义里没有 `SunroofControl`（App 只有「是否支持天窗控制」的标志），集成暂不实现天窗控制。
@@ -185,6 +196,28 @@
 
 官方 App 在指令有了最终状态（成功或失败）之后才看这个字段，执行期间收到的状态不处理。
 
+### 远程空调
+
+按官方 App 的做法整理，没有在支持的车上实测。
+
+- App（安卓版）只有启动和停止，不能设温度和加热。启动时把车在状态里报的设定温度、座椅和方向盘加热原样发回去，每一项都发，值是 0 也发；还没收到过状态时用 20 ℃、加热全关。
+- App 不预先检查任何条件，能不能启动由车决定。车内手动启动、定时启动也会出现在同一份状态里。
+- App 只把「运行」（1）当作在运行，「等待」（3）显示为未运行。
+- 和远程启动一样，指令回包没有失败原因，原因在状态的错误字段里。有多个时，App 按下表的顺序取第一个：
+
+| 顺序 | 值 | 原因 |
+|---|---|---|
+| 1 | 1 | 油量低 |
+| 2 | 2 | 电量低 |
+| 3 | 3 | 没接通充电电源 |
+| 4 | 5 | 需要保养 |
+| 5 | 7 | 持续故障 |
+| 6 | 6 | 暂时不可用 |
+| 7 | 8 | 达到最长运行时间 |
+| 8 | 4 | 不需要启动：车内温度已经合适。App 当作提示，不算失败 |
+
+- 运行时间：有开始时间（14）就显示从几点开始，没有才显示剩余分钟（3）。App 不用预计结束时间（16）。
+
 ### 解锁和「准备解锁」
 
 有些车远程解锁后不会马上开锁，而是进入「准备解锁」：
@@ -219,6 +252,10 @@ Authorization: Bearer <token>
 
 - 约 120 个 `supports…`、`reports…` 开头的布尔值，例如 `supportsAirPurification`、`supportsRemoteWindowControl`、`supportsRemoteTrunkControl`、`supportsEngineRemoteStart`、`supportsDrivingJournal`、`reportsAvgSpeed`。
 - `supportsDirectUnlock`：为 false 的车，远程解锁后进入「准备解锁」（在一辆车上核对过）。
+- `engineType`：`PETROL`、`PETROL_HYBRID` 或 `ELECTRIC`。App 按它决定显示油量、电量还是两个都显示；不认识的值当作纯电。
+- 平均电耗：`reportsAvgElectricConsumption`（手动）、`reportsAvgElectricConsumptionLastTrip`（自动）、`reportsAvgElectricConsumptionLastCharge`（上次充电后）。
+- `supportsParkingClimatization`：有没有远程空调。
+- `supportsChargingFunctions`：有没有充电设置。为 false 的车也可能有电量。
 - 一些数值，例如 `unlockDurationSeconds`（准备解锁的时长）、`fuelTankVolume`、`airPurificationFixedRuntimeMinutes`。
 - 响应带 `ETag`，可以用 `If-None-Match` 查询有没有变化。
 
