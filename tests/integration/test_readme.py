@@ -133,10 +133,18 @@ async def test_left_unlocked(
     await pass_time(hass, freezer, 10 * 60)
     refresh.assert_awaited_once()
 
-    # Parked and really left unlocked
+    # Driven on after the refresh
     await report(AVAILABLE, central_lock=UNLOCKED)
     await pass_time(hass, freezer, 6 * 60)
     assert refresh.await_count == 2
+    await report(IN_USE, central_lock=UNLOCKED)
+    await pass_time(hass, freezer, 40)
+    assert messages == []
+
+    # Parked and really left unlocked
+    await report(AVAILABLE, central_lock=UNLOCKED)
+    await pass_time(hass, freezer, 6 * 60)
+    assert refresh.await_count == 3
     await report(AVAILABLE, central_lock=UNLOCKED)
     assert messages == []
     await pass_time(hass, freezer, 40)

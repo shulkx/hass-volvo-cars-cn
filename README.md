@@ -263,7 +263,7 @@ actions:
 
 ### 离车后提醒没锁车
 
-熄火 5 分钟后检查一次。用钥匙锁车时车不会上报，所以要先按「刷新车辆状态」，等车报了新状态再判断，否则锁了车也会收到提醒。每次停车会因此多唤醒一次车辆。
+熄火 5 分钟后检查一次。用钥匙锁车时车不会上报，所以要先按「刷新车辆状态」，等车报了新状态再判断，否则锁了车也会收到提醒。发通知前再看一次「车辆使用中」，免得车又开走了还提醒。这样每次停车会多唤醒一次车辆。
 
 ```yaml
 alias: 离车没锁提醒
@@ -281,6 +281,9 @@ actions:
   - condition: state
     entity_id: lock.volvo_xc60_lock
     state: unlocked
+  - condition: state
+    entity_id: binary_sensor.volvo_xc60_in_use
+    state: "off"
   - action: notify.send_message
     target:
       entity_id: notify.my_phone
