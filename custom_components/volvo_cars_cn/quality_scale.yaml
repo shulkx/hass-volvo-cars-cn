@@ -68,9 +68,7 @@ rules:
     status: exempt
     comment: Cloud service; nothing to discover.
   docs-data-update: done
-  docs-examples:
-    status: todo
-    comment: No automation examples yet.
+  docs-examples: done
   docs-known-limitations: done
   docs-supported-devices:
     status: done
@@ -79,9 +77,7 @@ rules:
       has been verified so far.
   docs-supported-functions: done
   docs-troubleshooting: done
-  docs-use-cases:
-    status: todo
-    comment: No use cases section yet.
+  docs-use-cases: done
   dynamic-devices:
     status: done
     comment: >-
