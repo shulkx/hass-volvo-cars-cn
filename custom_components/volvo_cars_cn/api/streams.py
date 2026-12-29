@@ -81,8 +81,12 @@ class StreamStats:
 
 
 def backoff_delay(attempt: int) -> float:
-    """Delay before retry number ``attempt`` (0-based): 2, 4, 8 ... 120 s."""
-    return min(BACKOFF_INITIAL * 2**attempt, BACKOFF_MAX)
+    """Delay before retry number ``attempt`` (0-based): 2, 4, 8 ... 120 s.
+
+    The exponent is capped too: after a day and a half without a connection it
+    would no longer fit into a float.
+    """
+    return min(BACKOFF_INITIAL * 2.0 ** min(attempt, 10), BACKOFF_MAX)
 
 
 class StatusStream:

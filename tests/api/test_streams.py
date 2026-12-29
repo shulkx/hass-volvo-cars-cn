@@ -68,6 +68,8 @@ class Harness:
 def test_backoff_delay_doubles_and_caps() -> None:
     assert [backoff_delay(n) for n in range(8)] == [2, 4, 8, 16, 32, 64, 120, 120]
     assert backoff_delay(50) == BACKOFF_MAX
+    # Reached after a day and a half without a connection
+    assert backoff_delay(5000) == BACKOFF_MAX
 
 
 async def test_snapshot_and_push_are_delivered() -> None:
