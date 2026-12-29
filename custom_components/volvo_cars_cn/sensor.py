@@ -585,6 +585,7 @@ SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.SPEED,
         native_unit_of_measurement=UnitOfSpeed.KILOMETERS_PER_HOUR,
         state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
     ),
     _number(
         "average_speed_automatic",
@@ -594,6 +595,7 @@ SENSORS: tuple[VolvoSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.SPEED,
         native_unit_of_measurement=UnitOfSpeed.KILOMETERS_PER_HOUR,
         state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
     ),
     VolvoSensorEntityDescription(
         key="connection",

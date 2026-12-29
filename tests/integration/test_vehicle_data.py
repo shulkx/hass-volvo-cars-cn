@@ -122,6 +122,25 @@ async def test_odometer(
     assert hass.states.get(f"{CAR}_odometer").state == "45678.9"
 
 
+async def test_average_speed_without_decimals(
+    hass: HomeAssistant,
+    mock_api: StreamHub,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """The car reports whole numbers; Home Assistant would show two decimals."""
+    await setup_integration(hass, mock_config_entry)
+    await push(
+        hass,
+        mock_api,
+        DataSource.ODOMETER,
+        odometer(average_speed_km_per_hour=33, average_speed_km_per_hour_automatic=41),
+    )
+    for key in ("average_speed", "average_speed_automatic"):
+        entry = entity_registry.async_get(f"{CAR}_{key}")
+        assert entry.options["sensor"]["suggested_display_precision"] == 0
+
+
 async def test_average_fuel_consumption(
     hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
 ) -> None:
