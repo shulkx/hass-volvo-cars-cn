@@ -431,9 +431,6 @@
     "engine_start_other": {
       "message": "车没能远程启动，也没有给出具体原因。"
     },
-    "no_vehicles": {
-      "message": "这个账号下没有绑定车辆。Home Assistant 会稍后重试。"
-    },
     "client_closed": {
       "message": "车辆确认指令之前，集成被重新加载了。请先查看车辆状态再重试。"
     }

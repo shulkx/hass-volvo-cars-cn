@@ -24,7 +24,6 @@ from custom_components.volvo_cars_cn.const import (
 from homeassistant.components.lock import LockState
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
-    SOURCE_RECONFIGURE,
     ConfigEntryState,
 )
 from homeassistant.const import ATTR_ENTITY_ID, CONF_PASSWORD, STATE_UNAVAILABLE
@@ -194,17 +193,21 @@ async def test_setup_with_a_revoked_session_starts_reauth(
 
 
 async def test_refreshed_tokens_are_saved(
-    hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_api: StreamHub,
+    mock_iam: MagicMock,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """New tokens survive a restart."""
     await setup_integration(hass, mock_config_entry)
+    mock_iam.async_refresh.return_value = TokenSet("access3", "refresh3", "global3")
 
     await mock_config_entry.runtime_data.tokens.async_force_refresh()
 
     assert mock_config_entry.data[CONF_TOKENS] == {
-        "access_token": "access2",
-        "refresh_token": "refresh2",
-        "global_access_token": "global2",
+        "access_token": "access3",
+        "refresh_token": "refresh3",
+        "global_access_token": "global3",
         "jwt_token": None,
     }
 
@@ -229,31 +232,6 @@ async def test_stream_auth_failure_starts_reauth(
     assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
     assert hass.states.get("sensor.volvo_xc60_fuel_amount").state == STATE_UNAVAILABLE
     assert hass.states.get("lock.volvo_xc60_lock").state == LockState.LOCKED
-
-
-async def test_session_lost_while_reconfiguring(
-    hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
-) -> None:
-    """Home Assistant asks for the password once the user closes the dialog."""
-    await setup_integration(hass, mock_config_entry)
-    flows = hass.config_entries.flow
-
-    # Closing the dialog while all is well asks for nothing
-    result = await mock_config_entry.start_reconfigure_flow(hass)
-    flows.async_abort(result["flow_id"])
-    await hass.async_block_till_done()
-    assert flows.async_progress() == []
-
-    result = await mock_config_entry.start_reconfigure_flow(hass)
-    mock_api.get(DataSource.FUEL).on_auth_failed(AuthenticationError("revoked"))
-    await hass.async_block_till_done()
-    assert [flow["context"]["source"] for flow in flows.async_progress()] == [
-        SOURCE_RECONFIGURE
-    ]
-
-    flows.async_abort(result["flow_id"])
-    await hass.async_block_till_done()
-    assert [flow["context"]["source"] for flow in flows.async_progress()] == [SOURCE_REAUTH]
 
 
 async def test_reconfigure_after_the_session_was_lost(
@@ -348,27 +326,17 @@ async def test_other_domains_devices_are_kept(
     assert device_registry.async_get(other.id) is not None
 
 
+@pytest.mark.parametrize("vehicles", [[]])
 @pytest.mark.usefixtures("mock_api")
-async def test_empty_car_list_keeps_devices(
+async def test_account_without_cars(
     hass: HomeAssistant,
-    mock_account: MagicMock,
-    mock_grpc: MagicMock,
     mock_config_entry: MockConfigEntry,
-    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """An empty car list is retried instead of removing every device."""
+    """It loads without devices and waits for a car; see test_vehicle_list.py."""
     await setup_integration(hass, mock_config_entry)
-    mock_account.async_get_vehicles.return_value = []
-
-    await hass.config_entries.async_reload(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert mock_config_entry.reason == "No cars are bound to this account. Home Assistant will try again"
-    assert device_registry.async_get_device_by_identifier(
-        (DOMAIN, TEST_VIN), mock_config_entry.entry_id
-    )
-    assert mock_grpc.async_close.await_count == 2  # unload, then the failed setup
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
 
 
 @pytest.mark.parametrize("nicknames", [{TEST_VIN: "小白"}])

@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from homeassistant.components.lock import LockEntity, LockEntityDescription
+from homeassistant.components.lock import (
+    DOMAIN as LOCK_DOMAIN,
+    LockEntity,
+    LockEntityDescription,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -17,7 +21,11 @@ from .api.commands import CommandResult
 from .api.proto import exterior_pb2, invocation_pb2
 from .api.services import DataSource
 from .const import DOMAIN
-from .entity import VolvoEntityDescription, VolvoTargetEntity
+from .entity import (
+    VolvoEntityDescription,
+    VolvoTargetEntity,
+    async_add_vehicle_entities,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -50,9 +58,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the lock of each car."""
-    async_add_entities(
-        VolvoLock(coordinator, LOCK_DESCRIPTION)
-        for coordinator in entry.runtime_data.coordinators.values()
+    async_add_vehicle_entities(
+        hass, entry, async_add_entities, LOCK_DOMAIN, (LOCK_DESCRIPTION,), VolvoLock
     )
 
 

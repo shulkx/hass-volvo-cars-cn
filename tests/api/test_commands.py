@@ -169,6 +169,15 @@ async def test_last_command_records_failures() -> None:
     )
 
 
+async def test_vin_in_a_command_message_is_masked() -> None:
+    """The record goes into the diagnostics, the error may go into the log."""
+    client = FakeClient([FakeCall([status(S.CAR_OFFLINE, f"{TEST_VIN} is offline")])])
+    commands = VehicleCommands(client, TEST_VIN)
+    with pytest.raises(CommandError, match=r"\*\*\*0001 is offline"):
+        await commands.async_update_status()
+    assert commands.last_command.message == "***0001 is offline"
+
+
 async def test_stream_ends_without_final_status() -> None:
     client = FakeClient([FakeCall([status(S.SENT), status(S.DELIVERED)])])
 
@@ -303,14 +312,37 @@ async def test_rpc_error_before_final_status() -> None:
     assert exc_info.value.status == S.SENT
 
 
-async def test_rpc_error_after_final_status_keeps_result() -> None:
-    client = FakeClient(
-        [FakeCall([status(S.SENT), status(S.SUCCESS), rpc_error(grpc.StatusCode.CANCELLED)])]
-    )
+@pytest.mark.parametrize(
+    "code",
+    [
+        grpc.StatusCode.CANCELLED,
+        grpc.StatusCode.UNAUTHENTICATED,
+        grpc.StatusCode.FAILED_PRECONDITION,
+    ],
+)
+async def test_rpc_error_after_final_status_keeps_result(code: grpc.StatusCode) -> None:
+    client = FakeClient([FakeCall([status(S.SENT), status(S.SUCCESS), rpc_error(code)])])
 
     result = await invoke(client)
 
     assert result.statuses == (S.SENT, S.SUCCESS)
+    assert len(client.opened) == 1
+
+
+async def test_retry_shares_the_time_limit() -> None:
+    """The first attempt and the token refresh use up part of the time."""
+
+    class SlowRefresh(FakeClient):
+        async def async_refresh_token(self, since: float) -> None:
+            await asyncio.sleep(0.15)
+
+    client = SlowRefresh(
+        [FakeCall([rpc_error(grpc.StatusCode.UNAUTHENTICATED)]), FakeCall([HANG])]
+    )
+    started = time.monotonic()
+    with pytest.raises(CommandTimeoutError):
+        await invoke(client, timeout=0.2)
+    assert time.monotonic() - started < 0.32
 
 
 async def test_cancelling_the_command_cancels_the_call() -> None:

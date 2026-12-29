@@ -19,7 +19,14 @@ from typing import Any, Final
 import grpc
 from google.protobuf.message import Message
 
-from .client import NOT_SUPPORTED_CODES, GrpcClient, ended_by_close, mask_vin
+from .client import (
+    NOT_SUPPORTED_CODES,
+    GrpcClient,
+    ended_by_close,
+    hide_vin,
+    mask_vin,
+    rpc_details,
+)
 from .errors import (
     COMMAND_STATUS_KEYS,
     AuthenticationError,
@@ -102,12 +109,14 @@ async def async_invoke(
     loop = asyncio.get_running_loop()
     last: Message | None = None
     statuses: list[int] = []
+    # One limit for the whole command, a retry with a new token included
+    ends_at = loop.time() + timeout
 
     for attempt in range(2):
         started = client.monotonic()
         call = None
         try:
-            async with asyncio.timeout(timeout) as deadline:
+            async with asyncio.timeout_at(ends_at) as deadline:
                 call = await client.async_open_stream(method, request, vin)
                 async for message in call:
                     status = _invocation_response(message).status
@@ -134,17 +143,17 @@ async def async_invoke(
             _LOGGER.debug("%s: stream not closed after the final status", name)
         except grpc.aio.AioRpcError as err:
             code = err.code()
-            if code == grpc.StatusCode.UNAUTHENTICATED and attempt == 0 and not statuses:
-                # Rejected before anything was sent to the car: safe to retry.
-                await client.async_refresh_token(started)
-                continue
-            if code == grpc.StatusCode.UNAUTHENTICATED:
-                raise AuthenticationError(f"{name}: {err.details()}") from err
-            if code in NOT_SUPPORTED_CODES:
-                raise NotSupportedError(f"{name}: {err.details()}") from err
             if not _has_final(last):
+                if code == grpc.StatusCode.UNAUTHENTICATED and attempt == 0 and not statuses:
+                    # Rejected before anything was sent to the car: safe to retry.
+                    await client.async_refresh_token(started)
+                    continue
+                if code == grpc.StatusCode.UNAUTHENTICATED:
+                    raise AuthenticationError(f"{name}: {rpc_details(err, vin)}") from err
+                if code in NOT_SUPPORTED_CODES:
+                    raise NotSupportedError(f"{name}: {rpc_details(err, vin)}") from err
                 raise CommandError(
-                    f"{name}: {code.name} {err.details()}",
+                    f"{name}: {code.name} {rpc_details(err, vin)}",
                     status=_status(last),
                     translation_key="service_error",
                     response=last,
@@ -159,7 +168,7 @@ async def async_invoke(
                 call.cancel()
         break
 
-    return _result(name, last, statuses)
+    return _result(name, vin, last, statuses)
 
 
 def _status(message: Message | None) -> int | None:
@@ -171,7 +180,9 @@ def _has_final(message: Message | None) -> bool:
     return status is not None and status not in IN_PROGRESS
 
 
-def _result(name: str, last: Message | None, statuses: list[int]) -> CommandResult:
+def _result(
+    name: str, vin: str, last: Message | None, statuses: list[int]
+) -> CommandResult:
     if last is None:
         raise CommandError(f"{name}: no response", translation_key="no_response")
     response = _invocation_response(last)
@@ -187,7 +198,7 @@ def _result(name: str, last: Message | None, statuses: list[int]) -> CommandResu
         )
     status_name = _status_name(status)
     raise CommandError(
-        f"{name} failed: {status_name} {response.message}".rstrip(),
+        f"{name} failed: {status_name} {hide_vin(response.message, vin)}".rstrip(),
         status=status,
         translation_key=COMMAND_STATUS_KEYS.get(status, "command_failed"),
         response=last,
@@ -215,7 +226,9 @@ class VehicleCommands:
                 sent_at,
                 outcome,
                 tuple(statuses),
-                "" if response is None else _invocation_response(response).message,
+                ""
+                if response is None
+                else hide_vin(_invocation_response(response).message, self._vin),
                 getattr(response, "ready_to_unlock_until", 0) or None,
             )
 

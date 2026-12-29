@@ -15,14 +15,8 @@ from typing import Any
 
 import probatio
 
-from homeassistant.config_entries import (
-    SOURCE_RECONFIGURE,
-    ConfigEntryState,
-    ConfigFlow,
-    ConfigFlowResult,
-)
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_NAME, CONF_PASSWORD
-from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     TextSelector,
@@ -30,7 +24,6 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from . import VolvoConfigEntry
 from .api.account import AccountClient, Vehicle
 from .api.auth import (
     IamClient,
@@ -197,23 +190,6 @@ class VolvoCarsCnConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
             description_placeholders={"server_message": self._server_message},
         )
-
-    @callback
-    def async_remove(self) -> None:
-        """Ask for the password if the session was lost while the dialog was open.
-
-        Home Assistant starts no reauthentication next to a reconfigure flow,
-        and the streams that lost the session have stopped, so they do not ask
-        again when the user closes the dialog without logging in. After a login
-        the entry is reloading by now, so it is not in the state LOADED.
-        """
-        if self.source != SOURCE_RECONFIGURE:
-            return
-        entry: VolvoConfigEntry = self._get_reconfigure_entry()
-        if entry.state is ConfigEntryState.LOADED and any(
-            coordinator.auth_failed for coordinator in entry.runtime_data.coordinators.values()
-        ):
-            entry.async_start_reauth(self.hass)
 
     async def _async_login_with_phone(
         self, user_input: dict[str, Any], errors: dict[str, str]

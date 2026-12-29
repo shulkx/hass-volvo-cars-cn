@@ -33,7 +33,7 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     vehicles = []
-    for coordinator in entry.runtime_data.coordinators.values():
+    for coordinator in entry.runtime_data.account.data.values():
         vehicle = coordinator.vehicle
         vehicles.append(
             {

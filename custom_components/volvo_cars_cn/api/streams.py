@@ -8,6 +8,7 @@ stream normally about every 120 seconds. Reopen rules:
 |-------------------------------------------|---------------------------------------|
 | OK after a normal lifetime                | reopen at once                        |
 | OK after less than NORMAL_MIN_LIFETIME    | back off (guards against a busy loop) |
+| OK without a single message               | back off (it carries no state)        |
 | UNAUTHENTICATED                           | refresh the token, reopen             |
 | FAILED_PRECONDITION, UNIMPLEMENTED        | mark unsupported, stop                |
 | any other code, local error, stall        | back off 2, 4, 8 ... 120 s, reopen    |
@@ -25,12 +26,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 import logging
 import time
+import traceback
 from typing import Final
 
 import grpc
 from google.protobuf.message import Message
 
-from .client import NOT_SUPPORTED_CODES, GrpcClient, mask_vin
+from .client import NOT_SUPPORTED_CODES, GrpcClient, hide_vin, mask_vin, rpc_details
 from .errors import AuthenticationError
 from .services import STATUS_METHODS, DataSource, status_request
 
@@ -158,8 +160,11 @@ class StatusStream:
         try:
             while True:
                 started = self._clock()
+                messages = self.stats.messages
                 end = await self._async_run_once()
                 lived = self._clock() - started
+                # The server sends a snapshot at once, so this one worked
+                worked = lived >= NORMAL_MIN_LIFETIME and self.stats.messages > messages
                 if lived >= BACKOFF_RESET_AFTER:
                     attempt = 0
 
@@ -170,9 +175,11 @@ class StatusStream:
                         self._on_unsupported(self._source)
                     return
 
+                if end is not _End.UNAUTHENTICATED or worked:
+                    unauthenticated = 0
+
                 if end is _End.UNAUTHENTICATED:
-                    unauthenticated += 1
-                    if unauthenticated > MAX_UNAUTHENTICATED_IN_A_ROW:
+                    if unauthenticated >= MAX_UNAUTHENTICATED_IN_A_ROW:
                         self._auth_failed(AuthenticationError("token rejected after refresh"))
                         return
                     try:
@@ -181,20 +188,21 @@ class StatusStream:
                         self._auth_failed(err)
                         return
                     except Exception as err:  # noqa: BLE001 - network trouble while refreshing
-                        self.stats.last_error = f"token refresh failed: {err!r}"
+                        self.stats.last_error = hide_vin(
+                            f"token refresh failed: {err!r}", self._vin
+                        )
                         end = _End.RETRY
                     else:
+                        unauthenticated += 1
                         if unauthenticated == 1:
                             await self._sleep(0)
                             continue
                         end = _End.RETRY
-                else:
-                    unauthenticated = 0
 
                 if end is _End.AUTH_FAILED:
                     return
 
-                if end is _End.OK and lived >= NORMAL_MIN_LIFETIME:
+                if end is _End.OK and worked:
                     await self._sleep(0)
                     continue
 
@@ -216,8 +224,10 @@ class StatusStream:
 
     def _auth_failed(self, err: AuthenticationError) -> None:
         self.stats.state = StreamState.AUTH_FAILED
-        self.stats.last_error = str(err)
-        _LOGGER.debug("%s stopped: authentication failed: %s", self._log_name, err)
+        self.stats.last_error = hide_vin(str(err), self._vin)
+        _LOGGER.debug(
+            "%s stopped: authentication failed: %s", self._log_name, self.stats.last_error
+        )
         if self._on_auth_failed is not None:
             self._on_auth_failed(err)
 
@@ -237,7 +247,7 @@ class StatusStream:
         except grpc.aio.AioRpcError as err:
             code = err.code()
             self.stats.last_end = code.name
-            self.stats.last_error = err.details()
+            self.stats.last_error = rpc_details(err, self._vin)
             if code == grpc.StatusCode.UNAUTHENTICATED:
                 return _End.UNAUTHENTICATED
             if code in NOT_SUPPORTED_CODES:
@@ -256,8 +266,10 @@ class StatusStream:
             raise
         except Exception as err:  # noqa: BLE001 - keep the subscription alive
             self.stats.last_end = "ERROR"
-            self.stats.last_error = repr(err)
-            _LOGGER.debug("%s failed", self._log_name, exc_info=True)
+            self.stats.last_error = hide_vin(repr(err), self._vin)
+            _LOGGER.debug(
+                "%s failed: %s", self._log_name, hide_vin(traceback.format_exc(), self._vin)
+            )
             return _End.RETRY
         finally:
             if call is not None and not call.done():

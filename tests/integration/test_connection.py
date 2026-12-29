@@ -182,10 +182,12 @@ async def test_session_lost_after_an_outage(
     _break(loaded)
     await _wait(hass, freezer, DISCONNECT_GRACE + 1)
     for source in DataSource:
-        loaded.get(source).on_auth_failed(AuthenticationError("signed out"))
+        loaded.get(source).on_auth_failed(AuthenticationError(f"signed out {TEST_VIN}"))
     await hass.async_block_till_done()
     assert _states(hass) == [STATE_UNAVAILABLE] * 3
-    assert len(_log(caplog, "the login is no longer valid: signed out")) == 1
+    assert len(_log(caplog, "the login is no longer valid: signed out ***0001")) == 1
+    assert TEST_VIN not in caplog.text
+    assert not _log(caplog, "server again")
 
 
 async def test_unload_during_an_outage(

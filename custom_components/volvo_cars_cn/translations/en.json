@@ -431,9 +431,6 @@
     "engine_start_other": {
       "message": "The car could not be started remotely and gave no specific reason."
     },
-    "no_vehicles": {
-      "message": "No cars are bound to this account. Home Assistant will try again."
-    },
     "client_closed": {
       "message": "The integration was reloaded before the car confirmed the command. Check the car's state before trying again."
     }

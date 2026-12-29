@@ -64,11 +64,16 @@ def test_default_name(data: dict[str, Any], name: str, model: str | None) -> Non
     assert vehicle.model == model
 
 
-def test_parse_vehicles_skips_bad_items_and_duplicates() -> None:
+def test_parse_vehicles_refuses_an_incomplete_list() -> None:
+    """A car missing from the list would lose its device."""
+    with pytest.raises(ApiError):
+        parse_vehicles([{"vinCode": TEST_VIN}, {"seriesName": "no vin"}])
+
+
+def test_parse_vehicles_drops_duplicates() -> None:
     vehicles = parse_vehicles(
         [
             {"vinCode": TEST_VIN, "seriesName": "XC60"},
-            {"seriesName": "no vin"},
             {"vinCode": TEST_VIN, "seriesName": "duplicate"},
             {"vinCode": "TESTVIN0000000002"},
         ]

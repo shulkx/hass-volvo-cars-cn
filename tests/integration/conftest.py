@@ -147,7 +147,7 @@ def mock_capabilities(
 ) -> Generator[AsyncMock]:
     """The read of the capability table."""
     with patch(
-        "custom_components.volvo_cars_cn.async_get_capabilities", return_value=capabilities
+        "custom_components.volvo_cars_cn.coordinator.async_get_capabilities", return_value=capabilities
     ) as mock:
         yield mock
 
@@ -195,10 +195,12 @@ class FakeStream:
         self.on_disconnected = on_disconnected
         self.stats = StreamStats()
         self.running = False
+        self.runs = 0
         self.cancelled = False
 
     async def async_run(self) -> None:
         self.running = True
+        self.runs += 1
         self.stats.state = StreamState.OPEN
         try:
             await asyncio.Event().wait()

@@ -1,16 +1,19 @@
-"""Per-car coordinators: the state streams, and the driving journal.
+"""Coordinators: the cars of the account, each car's streams and its journal.
 
 Like the official app, the integration does not poll. Each subscribed source
 has one server stream that sends a snapshot when it opens and a push on every
 change; the stream runner in api/streams.py reopens it by the rules in
 docs/design.md. Snapshots and pushes both replace the source's state here.
 
-Only the driving journal has no stream; its own coordinator reads it.
+Only the car list and the driving journal have no stream; they are read at
+intervals.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
 import logging
@@ -20,27 +23,31 @@ from google.protobuf.message import Message
 
 from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later, async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api.account import Vehicle
-from .api.capabilities import Capability, VehicleCapabilities
-from .api.client import GrpcClient, mask_vin
+from .api.account import AccountClient, Vehicle
+from .api.auth import TokenManager
+from .api.capabilities import Capability, VehicleCapabilities, async_get_capabilities
+from .api.client import GrpcClient, hide_vin, mask_vin
 from .api.commands import VehicleCommands
-from .api.errors import AuthenticationError, VolvoError
+from .api.errors import AuthenticationError, ServiceError, VolvoError
 from .api.proto import exterior_pb2, odometer_pb2, timestamp_pb2
 from .api.rest import VehicleRestClient
 from .api.services import STATUS_METHODS, DataSource, Host, state_of
 from .api.streams import StatusStream
 from .api.trips import Trip, async_get_last_trip
 from .const import (
+    CONF_VEHICLE_NAMES,
     DEFAULT_ENGINE_RUNTIME_MINUTES,
     DISCONNECT_GRACE,
     DOMAIN,
     READY_TO_UNLOCK_MAX,
     TRIP_REFRESH_DELAY,
     TRIP_UPDATE_INTERVAL,
+    VEHICLE_LIST_INTERVAL,
 )
 
 if TYPE_CHECKING:
@@ -130,7 +137,12 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
 
     @callback
     def async_start(self) -> None:
-        """Open the state streams and read the driving journal in background tasks."""
+        """Open the state streams and read the driving journal in background tasks.
+
+        Does nothing if they are already open.
+        """
+        if self._tasks:
+            return
         for source, stream in self.streams.items():
             self._tasks.append(
                 self.config_entry.async_create_background_task(
@@ -157,9 +169,10 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def async_shutdown(self) -> None:
-        """Stop the streams when Home Assistant or the entry shuts down."""
+        """Stop the streams: on shutdown, or when the car left the account."""
         self._async_clear_ready_to_unlock()
         await self.async_stop()
+        await self.trips.async_shutdown()
         await super().async_shutdown()
 
     @callback
@@ -322,15 +335,22 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
     @callback
     def _async_on_connected(self, source: DataSource) -> None:
         """The server answered for this source."""
-        if (cancel := self._cancel_grace.pop(source, None)) is not None:
-            cancel()
-        if source in self.disconnected:
-            self.disconnected.remove(source)
+        if self._async_clear_disconnected(source):
             host = STATUS_METHODS[source].host
             if not self._has_disconnected(host):
                 _LOGGER.info(
                     "%s: connected to the %s server again", self.name, host.name.lower()
                 )
+
+    @callback
+    def _async_clear_disconnected(self, source: DataSource) -> bool:
+        """Stop the clock of a broken stream. Return whether it had run out."""
+        if (cancel := self._cancel_grace.pop(source, None)) is not None:
+            cancel()
+        if source not in self.disconnected:
+            return False
+        self.disconnected.remove(source)
+        return True
 
     @callback
     def _async_on_unsupported(self, source: DataSource) -> None:
@@ -342,9 +362,13 @@ class VolvoVehicleCoordinator(DataUpdateCoordinator[VehicleData]):
     def _async_on_auth_failed(
         self, source: DataSource, err: AuthenticationError
     ) -> None:
-        self._async_on_connected(source)
+        self._async_clear_disconnected(source)
         if not self.auth_failed:  # log once, not for every source
-            _LOGGER.warning("%s: the login is no longer valid: %s", self.name, err)
+            _LOGGER.warning(
+                "%s: the login is no longer valid: %s",
+                self.name,
+                hide_vin(str(err), self.vehicle.vin),
+            )
         self.auth_failed.add(source)
         self.async_update_listeners()
         self.config_entry.async_start_reauth(self.hass)
@@ -381,20 +405,139 @@ class VolvoTripCoordinator(DataUpdateCoordinator[Trip | None]):
 
     async def _async_update_data(self) -> Trip | None:
         """Read the trip that ended last."""
-        try:
+        with _update_errors():
             trip = await async_get_last_trip(self._rest, self._vin)
-        except AuthenticationError as err:
-            raise ConfigEntryAuthFailed(
-                translation_domain=DOMAIN, translation_key="auth_failed"
-            ) from err
-        except VolvoError as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="cannot_connect",
-                translation_placeholders={"error": str(err)},
-            ) from err
         self.has_read = True
         return trip
+
+
+class VolvoAccountCoordinator(DataUpdateCoordinator[dict[str, VolvoVehicleCoordinator]]):
+    """The cars of one account by VIN, each with its own coordinator.
+
+    Reads the car list at setup and then at an interval. The platforms add the
+    entities of new cars when they hear of the update; a car that is no longer
+    on the list loses its device.
+    """
+
+    config_entry: VolvoConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: VolvoConfigEntry,
+        tokens: TokenManager,
+        client: GrpcClient,
+        rest: VehicleRestClient,
+        account: AccountClient,
+    ) -> None:
+        """Initialize."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN} car list",
+            update_interval=VEHICLE_LIST_INTERVAL,
+        )
+        self.data = {}
+        self._tokens = tokens
+        self._client = client
+        self._rest = rest
+        self._account = account
+
+    async def _async_setup(self) -> None:
+        """Refresh the tokens, whatever their age, like the app on a cold start."""
+        with _update_errors():
+            await self._tokens.async_force_refresh()
+
+    async def _async_update_data(self) -> dict[str, VolvoVehicleCoordinator]:
+        """Read the car list; set up new cars and remove those no longer on it."""
+        with _update_errors():
+            vehicles = {
+                vehicle.vin: vehicle for vehicle in await self._account.async_get_vehicles()
+            }
+            new = [vehicle for vin, vehicle in vehicles.items() if vin not in self.data]
+            names = {vehicle.vin: await self._async_device_name(vehicle) for vehicle in new}
+            capabilities = await self._async_capabilities() if new else {}
+
+        for vin in self.data.keys() - vehicles.keys():
+            await self.data[vin].async_shutdown()
+        registry = dr.async_get(self.hass)
+        for device in dr.async_entries_for_config_entry(registry, self.config_entry.entry_id):
+            vins = {vin for domain, vin in device.identifiers if domain == DOMAIN}
+            if vins and vins.isdisjoint(vehicles):
+                _LOGGER.debug("Removing %s", ", ".join(mask_vin(vin) for vin in vins))
+                registry.async_remove_device(device.id)
+
+        created = {
+            vehicle.vin: VolvoVehicleCoordinator(
+                self.hass,
+                self.config_entry,
+                self._client,
+                self._rest,
+                vehicle,
+                names[vehicle.vin],
+                capabilities.get(vehicle.vin, VehicleCapabilities()),
+                is_new=self._get_device(vehicle.vin) is None,
+            )
+            for vehicle in new
+        }
+        return {vin: created.get(vin) or self.data[vin] for vin in vehicles}
+
+    def _get_device(self, vin: str) -> dr.DeviceEntry | None:
+        return dr.async_get(self.hass).async_get_device_by_identifier(
+            (DOMAIN, vin), self.config_entry.entry_id
+        )
+
+    async def _async_capabilities(self) -> dict[str, VehicleCapabilities]:
+        """What each car can do, by VIN. Empty if the table cannot be read.
+
+        The state streams and commands work without the table, so a failure
+        must not keep the integration from loading.
+        """
+        try:
+            return await async_get_capabilities(self._rest)
+        except AuthenticationError:
+            raise
+        except VolvoError as err:
+            _LOGGER.warning(
+                "Cannot read what the cars support, showing the known entities: %s", err
+            )
+            return {}
+
+    async def _async_device_name(self, vehicle: Vehicle) -> str:
+        """Name chosen in the config flow, else the app nickname, else brand and series.
+
+        If the nickname cannot be read, the device keeps its current name.
+        """
+        names: dict[str, str] = self.config_entry.data.get(CONF_VEHICLE_NAMES, {})
+        if name := names.get(vehicle.vin):
+            return name
+        try:
+            nickname = await self._account.async_get_nickname(vehicle.vin)
+        except ServiceError as err:
+            _LOGGER.debug("Cannot read the nickname of %s: %s", mask_vin(vehicle.vin), err)
+            device = self._get_device(vehicle.vin)
+            if device is not None and device.name:
+                return device.name
+            return vehicle.default_name
+        return nickname or vehicle.default_name
+
+
+@contextmanager
+def _update_errors() -> Generator[None]:
+    """Turn errors of the API into those a coordinator raises."""
+    try:
+        yield
+    except AuthenticationError as err:
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="auth_failed"
+        ) from err
+    except VolvoError as err:
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"error": str(err)},
+        ) from err
 
 
 def _car_time(timestamp: timestamp_pb2.Timestamp) -> datetime:

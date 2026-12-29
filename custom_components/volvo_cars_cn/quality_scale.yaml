@@ -85,8 +85,8 @@ rules:
   dynamic-devices:
     status: done
     comment: >-
-      The car list is read every six hours; the entry reloads when a car was
-      added.
+      The car list is read every six hours; the entities of a new car are
+      added without a reload.
   entity-category:
     status: done
     comment: >-
@@ -108,9 +108,8 @@ rules:
   stale-devices:
     status: done
     comment: >-
-      Unbound cars are removed once they are missing twice in a row, or on a
-      reload. An empty car list may be a glitch, so the devices stay then; the
-      user can delete them by hand.
+      A car that is not on the car list any more loses its device, at setup
+      and every six hours.
 
   # Platinum
   async-dependency: done

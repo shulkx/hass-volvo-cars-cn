@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+import logging
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -12,25 +13,24 @@ from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
-from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
-from custom_components.volvo_cars_cn import async_remove_config_entry_device
 from custom_components.volvo_cars_cn.api.account import Vehicle
 from custom_components.volvo_cars_cn.api.errors import (
     AuthenticationError,
     CannotConnectError,
 )
+from custom_components.volvo_cars_cn.api.services import DataSource
 from custom_components.volvo_cars_cn.const import DOMAIN, VEHICLE_LIST_INTERVAL
+from homeassistant.components.lock import LockState
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
-from homeassistant.setup import async_setup_component
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.util import dt as dt_util
 
-from .conftest import TEST_VIN, TEST_VIN_2, StreamHub, setup_integration
+from .conftest import TEST_VIN, TEST_VIN_2, StreamHub, locked, setup_integration
 
 FIRST = Vehicle(vin=TEST_VIN, series_name="XC60")
 SECOND = Vehicle(vin=TEST_VIN_2, series_name="S90")
-THIRD = Vehicle(vin="TESTVIN0000000003", series_name="XC40")
 
 
 @pytest.fixture
@@ -71,74 +71,68 @@ def _cars(hass: HomeAssistant, entry: MockConfigEntry) -> set[str]:
 async def test_new_car_appears(
     hass: HomeAssistant,
     car_list: MagicMock,
+    mock_api: StreamHub,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """A car bound to the account later needs no reload by the user."""
-    await _next_check(hass, freezer)
-    car_list.assert_awaited_once()  # no change, no reload
+    """A car bound to the account later is added next to the others.
 
-    car_list.return_value = [FIRST, SECOND]
+    They are not set up again: the first car stays ready to unlock.
+    """
+    mock_api.push(DataSource.EXTERIOR, locked())
+    first = mock_config_entry.runtime_data.account.data[TEST_VIN]
+    stream = mock_api.get(DataSource.EXTERIOR)
+
+    def answer() -> list[Vehicle]:
+        now = dt_util.utcnow()
+        first.async_start_ready_to_unlock(now + timedelta(minutes=2), now)
+        return [FIRST, SECOND]
+
+    car_list.side_effect = answer
     await _next_check(hass, freezer)
 
     assert _cars(hass, mock_config_entry) == {TEST_VIN, TEST_VIN_2}
-    assert hass.states.get("lock.volvo_s90_lock") is not None
-    assert hass.states.get("lock.volvo_xc60_lock") is not None
+    assert mock_api.get(DataSource.EXTERIOR) is stream
+    assert not stream.cancelled
+    assert stream.runs == 1
+    assert hass.states.get("lock.volvo_xc60_lock").state == LockState.UNLOCKED
+
+    assert mock_api.get(DataSource.EXTERIOR, TEST_VIN_2).running
+    mock_api.push(DataSource.EXTERIOR, locked(), TEST_VIN_2)
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.volvo_s90_lock").state == LockState.LOCKED
 
 
 @pytest.mark.parametrize("vehicles", [[FIRST, SECOND]])
-async def test_removed_car_goes_after_two_checks(
+async def test_removed_car_goes_and_comes_back(
     hass: HomeAssistant,
     car_list: MagicMock,
+    mock_api: StreamHub,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """A car that is missing once may be a glitch."""
+    """A car that left the account loses its device; the others are not touched.
+
+    When it comes back, Home Assistant restores what the user changed.
+    """
+    entity_registry.async_update_entity(
+        "lock.volvo_s90_lock", new_entity_id="lock.family_car"
+    )
+    await hass.async_block_till_done()
+
     car_list.return_value = [FIRST]
     await _next_check(hass, freezer)
-    assert _cars(hass, mock_config_entry) == {TEST_VIN, TEST_VIN_2}
+    assert _cars(hass, mock_config_entry) == {TEST_VIN}
+    assert hass.states.get("lock.family_car") is None
+    assert all(mock_api.get(source, TEST_VIN_2).cancelled for source in DataSource)
+    assert all(mock_api.get(source).running for source in DataSource)
 
     car_list.return_value = [FIRST, SECOND]
     await _next_check(hass, freezer)
-    car_list.return_value = [FIRST]
-    await _next_check(hass, freezer)
     assert _cars(hass, mock_config_entry) == {TEST_VIN, TEST_VIN_2}
-
-    await _next_check(hass, freezer)
-    assert _cars(hass, mock_config_entry) == {TEST_VIN}
-    assert hass.states.get("lock.volvo_s90_lock") is None
-
-
-@pytest.mark.parametrize("vehicles", [[FIRST, SECOND]])
-async def test_new_car_does_not_remove_a_missing_one_early(
-    hass: HomeAssistant,
-    car_list: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Loading the new car would delete one that is missing for the first time."""
-    car_list.return_value = [FIRST, THIRD]
-    await _next_check(hass, freezer)
-    assert _cars(hass, mock_config_entry) == {TEST_VIN, TEST_VIN_2}
-
-    car_list.return_value = [FIRST, SECOND, THIRD]  # it was a glitch
-    await _next_check(hass, freezer)
-    assert _cars(hass, mock_config_entry) == {TEST_VIN, TEST_VIN_2, THIRD.vin}
-
-
-async def test_empty_list_once_and_errors_change_nothing(
-    hass: HomeAssistant,
-    car_list: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Neither says that the car is gone."""
-    for answer in ([], [FIRST], CannotConnectError("down"), CannotConnectError("down"), []):
-        car_list.side_effect = [answer]
-        await _next_check(hass, freezer)
-    assert car_list.await_count == 5
-    assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert _cars(hass, mock_config_entry) == {TEST_VIN}
+    assert hass.states.get("lock.family_car") is not None
+    assert all(mock_api.get(source, TEST_VIN_2).running for source in DataSource)
 
 
 async def test_last_car_removed(
@@ -147,17 +141,38 @@ async def test_last_car_removed(
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Its device stays, but the user can delete it without reloading first."""
+    """The account stays set up and waits for a new car."""
     car_list.return_value = []
     await _next_check(hass, freezer)
+    assert _cars(hass, mock_config_entry) == set()
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    await _next_check(hass, freezer)
-    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert _cars(hass, mock_config_entry) == {TEST_VIN}
 
-    # Asked directly: a websocket connection does not survive the jump in time
-    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), mock_config_entry.entry_id)
-    assert await async_remove_config_entry_device(hass, mock_config_entry, device)
+    car_list.return_value = [SECOND]
+    await _next_check(hass, freezer)
+    assert _cars(hass, mock_config_entry) == {TEST_VIN_2}
+
+
+async def test_errors_change_nothing(
+    hass: HomeAssistant,
+    car_list: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed read says nothing about the cars; it is logged once."""
+    caplog.set_level(logging.INFO)
+    car_list.side_effect = CannotConnectError("down")
+    await _next_check(hass, freezer)
+    await _next_check(hass, freezer)
+    assert car_list.await_count == 2
+    assert _cars(hass, mock_config_entry) == {TEST_VIN}
+    assert caplog.text.count("Error fetching volvo_cars_cn car list data") == 1
+
+    car_list.side_effect = None
+    await _next_check(hass, freezer)
+    assert car_list.await_count == 3
+    assert caplog.text.count("Fetching volvo_cars_cn car list data recovered") == 1
+    assert _cars(hass, mock_config_entry) == {TEST_VIN}
 
 
 async def test_lost_session(
@@ -182,42 +197,28 @@ async def test_no_checks_after_unloading(
     car_list.assert_not_awaited()
 
 
-async def _delete(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, entry: MockConfigEntry
-) -> bool:
-    """Press "delete" on the device page of the car."""
-    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
-    client = await hass_ws_client(hass)
-    await client.send_json_auto_id(
-        {"type": "config/device_registry/remove", "device_id": device.id}
-    )
-    return (await client.receive_json())["success"]
-
-
-@pytest.mark.parametrize(
-    ("answer", "deletable"),
-    [
-        ([FIRST], False),
-        # The last car was removed from the account
-        ([], True),
-        # No connection: the car may well be there
-        (CannotConnectError("down"), False),
-    ],
-)
-async def test_deleting_the_device(
+async def test_unload_while_the_list_is_read(
     hass: HomeAssistant,
     car_list: MagicMock,
+    mock_api: StreamHub,
     mock_config_entry: MockConfigEntry,
-    hass_ws_client: WebSocketGenerator,
-    answer: list[Vehicle] | Exception,
-    deletable: bool,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Only a car that is no longer on the account can be deleted by hand."""
-    assert await async_setup_component(hass, "config", {})
-    car_list.side_effect = [answer]
-    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    """The answer comes too late: nothing is added, removed or opened."""
+    answer = asyncio.Event()
+
+    async def slow() -> list[Vehicle]:
+        await answer.wait()
+        return [SECOND]
+
+    car_list.side_effect = slow
+    await _next_check(hass, freezer)
+    car_list.assert_awaited_once()
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    answer.set()
     await hass.async_block_till_done()
 
-    assert await _delete(hass, hass_ws_client, mock_config_entry) is deletable
-
-    assert _cars(hass, mock_config_entry) == (set() if deletable else {TEST_VIN})
+    assert _cars(hass, mock_config_entry) == {TEST_VIN}
+    assert {vin for vin, _source in mock_api.streams} == {TEST_VIN}
+    assert not any(stream.running for stream in mock_api.streams.values())

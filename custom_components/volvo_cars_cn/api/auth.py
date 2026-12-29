@@ -435,9 +435,9 @@ class IamClient:
         Raises TokenExpiredError when the access token has to be refreshed.
         """
         data = await self._async_request("GET", VEHICLES_PATH, access_token=access_token)
-        if not isinstance(data, list):
-            raise ApiError(f"{VEHICLES_PATH}: data is not a list")
-        return [item for item in data if isinstance(item, dict)]
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            raise ApiError(f"{VEHICLES_PATH}: data is not a list of cars")
+        return data
 
     def _base_headers(self, path: str, *, has_body: bool) -> dict[str, str]:
         """The headers the official app sends to the account API."""

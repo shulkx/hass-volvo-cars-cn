@@ -53,6 +53,17 @@ def mask_vin(vin: str) -> str:
     return f"***{vin[-4:]}" if len(vin) > 4 else "***"
 
 
+def hide_vin(text: str, vin: str) -> str:
+    """Mask the VIN in a text from the server, for logs and diagnostics."""
+    return text.replace(vin, mask_vin(vin))
+
+
+def rpc_details(err: grpc.aio.AioRpcError, vin: str) -> str | None:
+    """What the server said about a failed call."""
+    details = err.details()
+    return hide_vin(details, vin) if details else details
+
+
 class TokenProvider(Protocol):
     """What the client needs from the token manager."""
 
@@ -159,10 +170,10 @@ class GrpcClient:
                     await self.async_refresh_token(started)
                     continue
                 if code == grpc.StatusCode.UNAUTHENTICATED:
-                    raise AuthenticationError(f"{method.name}: {err.details()}") from err
+                    raise AuthenticationError(f"{method.name}: {rpc_details(err, vin)}") from err
                 if code in NOT_SUPPORTED_CODES:
-                    raise NotSupportedError(f"{method.name}: {err.details()}") from err
-                raise ServiceError(f"{method.name}: {code.name} {err.details()}", code=code) from err
+                    raise NotSupportedError(f"{method.name}: {rpc_details(err, vin)}") from err
+                raise ServiceError(f"{method.name}: {code.name} {rpc_details(err, vin)}", code=code) from err
             return response
         raise AssertionError("unreachable")
 
