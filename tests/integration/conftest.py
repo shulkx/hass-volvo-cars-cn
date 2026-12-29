@@ -139,7 +139,8 @@ def capabilities() -> dict[str, VehicleCapabilities]:
         {
             str(capability): capability is not Capability.DIRECT_UNLOCK
             for capability in Capability
-        }
+        },
+        fuel_tank_liters=60,
     )
     return {TEST_VIN: flags, TEST_VIN_2: flags}
 

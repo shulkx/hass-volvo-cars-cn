@@ -1,4 +1,4 @@
-"""Doors, windows, hood, tailgate and sunroof; theft alarm; charger; warnings."""
+"""Doors, windows, hood, tailgate and sunroof; theft alarm; use; charger; warnings."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VolvoConfigEntry
 from .api.capabilities import Capability
-from .api.proto import battery_pb2, exterior_pb2, health_pb2
+from .api.proto import availability_pb2, battery_pb2, exterior_pb2, health_pb2
 from .api.services import DataSource
 from .entity import VolvoEntity, VolvoEntityDescription, async_add_vehicle_entities
 
@@ -29,8 +29,20 @@ OpenStatus = Exterior.OpenStatus
 AlarmStatus = Exterior.AlarmStatus
 Battery = battery_pb2.Battery
 ConnectionStatus = Battery.ChargerConnectionStatus
+Availability = availability_pb2.Availability
+AvailabilityStatus = Availability.AvailabilityStatus
+Reason = Availability.UnavailableReason
 Health = health_pb2.Health
 LightWarning = Health.ExteriorLightWarning
+
+# Whether someone uses the car, by the reason it gives for being unavailable.
+# It installs updates and saves power only while parked. The other reasons (no
+# connection, tracked as stolen, service mode) say nothing about it.
+IN_USE_BY_REASON = {
+    Reason.UNAVAILABLE_REASON_CAR_IN_USE: True,
+    Reason.UNAVAILABLE_REASON_POWER_SAVING_MODE: False,
+    Reason.UNAVAILABLE_REASON_OTA_INSTALLATION_IN_PROGRESS: False,
+}
 
 # In every warning enum of the health state, 0 is "not reported" and 1 is
 # "no warning"; the others say what is wrong.
@@ -57,6 +69,15 @@ def _alarm_triggered(exterior: Exterior) -> bool | None:
     if exterior.alarm == AlarmStatus.ALARM_STATUS_UNSPECIFIED:
         return None
     return exterior.alarm == AlarmStatus.ALARM_STATUS_TRIGGERED
+
+
+def _in_use(availability: Availability) -> bool | None:
+    """Whether someone uses the car; a remote start does not count."""
+    if availability.availability_status == AvailabilityStatus.AVAILABILITY_STATUS_AVAILABLE:
+        return False
+    if availability.availability_status == AvailabilityStatus.AVAILABILITY_STATUS_UNAVAILABLE:
+        return IN_USE_BY_REASON.get(availability.unavailable_reason)
+    return None
 
 
 def _is_warning(status: int) -> bool | None:
@@ -152,6 +173,13 @@ BINARY_SENSORS: tuple[VolvoBinarySensorEntityDescription, ...] = (
         value_fn=_alarm_triggered,
     ),
     VolvoBinarySensorEntityDescription(
+        key="in_use",
+        translation_key="in_use",
+        source=DataSource.AVAILABILITY,
+        device_class=BinarySensorDeviceClass.RUNNING,
+        value_fn=_in_use,
+    ),
+    VolvoBinarySensorEntityDescription(
         key="charger",
         translation_key="charger",
         source=DataSource.BATTERY,
@@ -190,11 +218,11 @@ async def async_setup_entry(
 
 
 class VolvoBinarySensor(VolvoEntity, BinarySensorEntity):
-    """Something that is open, triggered, plugged in or needs attention."""
+    """Something that is open, triggered, in use, plugged in or needs attention."""
 
     entity_description: VolvoBinarySensorEntityDescription
 
     @property
     def is_on(self) -> bool | None:
-        """Open, triggered, plugged in or a warning."""
+        """Open, triggered, in use, plugged in or a warning."""
         return self.entity_description.value_fn(self.state_message)

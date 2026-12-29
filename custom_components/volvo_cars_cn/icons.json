@@ -8,6 +8,7 @@
       "front_left_tyre_pressure_warning": { "default": "mdi:car-tire-alert" },
       "front_right_tyre_pressure_warning": { "default": "mdi:car-tire-alert" },
       "hood": { "default": "mdi:car" },
+      "in_use": { "default": "mdi:steering", "state": { "off": "mdi:steering-off" } },
       "low_voltage_battery_warning": { "default": "mdi:car-battery" },
       "oil_level_warning": { "default": "mdi:oil-level" },
       "rear_left_tyre_pressure_warning": { "default": "mdi:car-tire-alert" },
@@ -29,6 +30,7 @@
     },
     "sensor": {
       "fuel_amount": { "default": "mdi:gas-station" },
+      "fuel_level": { "default": "mdi:gauge" },
       "distance_to_empty": { "default": "mdi:map-marker-distance" },
       "electric_range": { "default": "mdi:map-marker-distance" },
       "charging_status": {

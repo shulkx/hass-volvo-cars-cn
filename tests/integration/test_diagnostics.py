@@ -71,6 +71,7 @@ async def test_diagnostics(
     assert vehicle["state"]["battery"]["charging_power_watts"] == 0
     assert "battery_charge_level_percentage" not in vehicle["state"]["battery"]
     assert vehicle["engine_type"] is None
+    assert vehicle["fuel_tank_liters"] == 60
     assert vehicle["state"]["location"]["longitude"] == "**REDACTED**"
     assert vehicle["last_command"] is None
     assert vehicle["ready_to_unlock_until"] is None

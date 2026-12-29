@@ -41,6 +41,7 @@ async def async_get_config_entry_diagnostics(
                 "model_name": vehicle.model_name,
                 "model_year": vehicle.model_year,
                 "engine_type": coordinator.capabilities.engine_type,
+                "fuel_tank_liters": coordinator.capabilities.fuel_tank_liters,
                 "capabilities": coordinator.capabilities.supported,
                 "unsupported": sorted(coordinator.unsupported),
                 "disconnected": sorted(coordinator.disconnected),
