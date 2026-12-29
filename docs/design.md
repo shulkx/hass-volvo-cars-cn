@@ -299,6 +299,7 @@ tests/
   - 卡死检测；
   - 指令的每种最终状态。
 - 接口层不依赖 HA，Windows 上也能直接跑。
+- README 里的自动化示例由 `tests/integration/test_readme.py` 直接读出来运行，改了示例或实体名，测试会发现。
 - 类型检查用 mypy 的严格模式，设置在 `pyproject.toml`，在仓库根目录直接运行 `mypy`。
 - 用到 HA 的测试在 `tests/integration/`，用 `pytest-homeassistant-custom-component`，在 CI（Linux，Python 3.14）上跑。它最新的版本对应 HA 2026.10.4，还没有 2026.12 的。没装它时这部分测试自动跳过。
 - 接口层的依赖固定成 HA 2026.12.2 自带的版本（grpcio 1.83.1、protobuf 7.36.0），见 `requirements_test.txt`。
