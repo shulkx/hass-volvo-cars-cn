@@ -13,7 +13,7 @@
 
 <!-- 发版时更新下面这一段 -->
 > [!NOTE]
-> 早期版本。远程启动、鸣笛、车窗和打开尾门的控制还没有在实车上验证过，遇到问题请[反馈](https://github.com/shulkx/hass-volvo-cars-cn/issues)。
+> 早期版本。鸣笛、车窗和打开尾门的控制还没有在实车上验证过，遇到问题请[反馈](https://github.com/shulkx/hass-volvo-cars-cn/issues)。
 
 ## 能用来做什么
 
