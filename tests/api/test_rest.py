@@ -169,6 +169,23 @@ def test_engine_type(
     assert car.supports(Capability.TRACTION_BATTERY) is battery
 
 
+@pytest.mark.parametrize(
+    ("volume", "liters"),
+    [(60, 60), (60.5, 60.5), (0, None), (-1, None), (None, None), ("60", None), (True, None)],
+)
+def test_fuel_tank_volume(volume: object, liters: float | None) -> None:
+    """The size of the tank, if the table has a usable one."""
+    car = parse_capabilities([{"vin": TEST_VIN, "fuelTankVolume": volume}])[TEST_VIN]
+    assert car.fuel_tank_liters == liters
+    assert car.supports(Capability.FUEL_TANK_VOLUME) is (liters is not None)
+
+    car = parse_capabilities(
+        [{"vin": TEST_VIN, "engineType": "PETROL", "fuelTankVolume": volume}]
+    )[TEST_VIN]
+    assert car.fuel_tank_liters == liters
+    assert car.engine_type == "PETROL"
+
+
 def test_capability_table_must_be_a_list() -> None:
     with pytest.raises(ServiceError):
         parse_capabilities({"error": "x"})

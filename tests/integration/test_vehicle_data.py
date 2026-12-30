@@ -161,17 +161,22 @@ async def test_average_fuel_consumption(
 
 
 @pytest.mark.parametrize(
-    ("status", "reason", "expected"),
+    ("status", "reason", "expected", "in_use"),
     [
-        ("AVAILABLE", "UNSPECIFIED", "online"),
-        ("UNAVAILABLE", "UNSPECIFIED", "offline"),
-        ("UNAVAILABLE", "NO_INTERNET", "offline"),
-        ("UNAVAILABLE", "POWER_SAVING_MODE", "power_saving"),
-        ("UNAVAILABLE", "CAR_IN_USE", "in_use"),
-        ("UNAVAILABLE", "OTA_INSTALLATION_IN_PROGRESS", "updating"),
-        ("UNAVAILABLE", "STOLEN_VEHICLE_TRACKING_IN_PROGRESS", "stolen_vehicle_tracking"),
-        ("UNAVAILABLE", "SERVICE_MODE_ACTIVE", "service_mode"),
-        ("UNSPECIFIED", "UNSPECIFIED", STATE_UNKNOWN),
+        ("AVAILABLE", "UNSPECIFIED", "online", STATE_OFF),
+        ("UNAVAILABLE", "UNSPECIFIED", "offline", STATE_UNKNOWN),
+        ("UNAVAILABLE", "NO_INTERNET", "offline", STATE_UNKNOWN),
+        ("UNAVAILABLE", "POWER_SAVING_MODE", "power_saving", STATE_OFF),
+        ("UNAVAILABLE", "CAR_IN_USE", "in_use", STATE_ON),
+        ("UNAVAILABLE", "OTA_INSTALLATION_IN_PROGRESS", "updating", STATE_OFF),
+        (
+            "UNAVAILABLE",
+            "STOLEN_VEHICLE_TRACKING_IN_PROGRESS",
+            "stolen_vehicle_tracking",
+            STATE_UNKNOWN,
+        ),
+        ("UNAVAILABLE", "SERVICE_MODE_ACTIVE", "service_mode", STATE_UNKNOWN),
+        ("UNSPECIFIED", "UNSPECIFIED", STATE_UNKNOWN, STATE_UNKNOWN),
     ],
 )
 async def test_connection(
@@ -181,8 +186,9 @@ async def test_connection(
     status: str,
     reason: str,
     expected: str,
+    in_use: str,
 ) -> None:
-    """Online, or why not."""
+    """Online, or why not; and whether someone uses the car."""
     await setup_integration(hass, mock_config_entry)
     await push(
         hass,
@@ -199,6 +205,7 @@ async def test_connection(
     )
     assert hass.states.get(f"{CAR}_connection").state == expected
     assert hass.states.get(f"{CAR}_usage_mode").state == "engine_off"
+    assert hass.states.get(f"binary_sensor.{NAME}_in_use").state == in_use
 
 
 async def test_service(

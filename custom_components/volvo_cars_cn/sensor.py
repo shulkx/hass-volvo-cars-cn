@@ -43,6 +43,7 @@ from .api.proto import (
     availability_pb2,
     battery_pb2,
     engine_remote_start_pb2,
+    fuel_pb2,
     health_pb2,
     parking_climatization_pb2,
     pre_cleaning_pb2,
@@ -726,6 +727,22 @@ TRIP_SENSORS: tuple[VolvoTripSensorEntityDescription, ...] = (
 
 
 @dataclass(frozen=True, kw_only=True)
+class VolvoFuelLevelSensorEntityDescription(VolvoEntityDescription, SensorEntityDescription):
+    """Describes the fuel level sensor; it also needs the size of the tank."""
+
+
+FUEL_LEVEL_DESCRIPTION = VolvoFuelLevelSensorEntityDescription(
+    key="fuel_level",
+    translation_key="fuel_level",
+    source=DataSource.FUEL,
+    capabilities=(Capability.FUEL_TANK, Capability.FUEL_TANK_VOLUME),
+    native_unit_of_measurement=PERCENTAGE,
+    state_class=SensorStateClass.MEASUREMENT,
+    suggested_display_precision=0,
+)
+
+
+@dataclass(frozen=True, kw_only=True)
 class VolvoReadyToUnlockSensorEntityDescription(
     VolvoEntityDescription, SensorEntityDescription
 ):
@@ -755,6 +772,14 @@ async def async_setup_entry(
         entry,
         async_add_entities,
         SENSOR_DOMAIN,
+        (FUEL_LEVEL_DESCRIPTION,),
+        VolvoFuelLevelSensor,
+    )
+    async_add_vehicle_entities(
+        hass,
+        entry,
+        async_add_entities,
+        SENSOR_DOMAIN,
         (READY_TO_UNLOCK_DESCRIPTION,),
         VolvoReadyToUnlockSensor,
     )
@@ -772,6 +797,28 @@ class VolvoSensor(VolvoEntity, SensorEntity):
     def native_value(self) -> StateType | datetime:
         """Current value, from the latest state of the sensor's source."""
         return self.entity_description.value_fn(self.state_message)
+
+
+class VolvoFuelLevelSensor(VolvoEntity, SensorEntity):
+    """How full the tank is.
+
+    Like the fuel bar of the official app: the fuel amount the car reports,
+    divided by the size of the tank in the capability table.
+    """
+
+    entity_description: VolvoFuelLevelSensorEntityDescription
+
+    @property
+    def native_value(self) -> float | None:
+        """Percentage of the tank; unknown while one of the two is missing."""
+        fuel = self.state_message
+        assert isinstance(fuel, fuel_pb2.Fuel)
+        volume = self.coordinator.capabilities.fuel_tank_liters
+        # 0 is a missing value, as for the fuel amount
+        if volume is None or not fuel.fuel_amount_liters:
+            return None
+        # A tank filled to the brim can hold more than its nominal size
+        return round(min(fuel.fuel_amount_liters / volume, 1) * 100, 1)
 
 
 class VolvoReadyToUnlockSensor(VolvoEntity, SensorEntity):

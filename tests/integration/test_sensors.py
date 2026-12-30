@@ -4,9 +4,17 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import AsyncMock
 
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.volvo_cars_cn.api.capabilities import (
+    Capability,
+    VehicleCapabilities,
+    parse_capabilities,
+)
+from custom_components.volvo_cars_cn.api.errors import ServiceError
 from custom_components.volvo_cars_cn.api.proto import (
     engine_remote_start_pb2,
     exterior_pb2,
@@ -16,15 +24,22 @@ from custom_components.volvo_cars_cn.api.proto import (
 )
 from custom_components.volvo_cars_cn.api.services import DataSource
 from custom_components.volvo_cars_cn.sensor import (
+    FUEL_LEVEL_DESCRIPTION,
     READY_TO_UNLOCK_DESCRIPTION,
     SENSORS,
     end_time_description,
 )
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.components.sensor import ATTR_OPTIONS, SensorDeviceClass
+from homeassistant.components.sensor import (
+    ATTR_OPTIONS,
+    ATTR_STATE_CLASS,
+    SensorDeviceClass,
+    SensorStateClass,
+)
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     ATTR_UNIT_OF_MEASUREMENT,
+    PERCENTAGE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -33,6 +48,7 @@ from homeassistant.const import (
     UnitOfVolume,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from .conftest import TEST_VIN, ALL_CLOSED, StreamHub, fuel, locked, setup_integration
 
@@ -184,6 +200,88 @@ async def test_fuel_without_data(
     assert hass.states.get("sensor.volvo_xc60_distance_to_empty").state == STATE_UNKNOWN
 
 
+FUEL_LEVEL = "sensor.volvo_xc60_fuel_level"
+
+
+async def test_fuel_level(
+    hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
+) -> None:
+    """The fuel amount as a share of the tank, here 60 L."""
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(FUEL_LEVEL).state == STATE_UNAVAILABLE
+
+    for liters, expected in (
+        (30, "50.0"),
+        (42.5, "70.8"),
+        # Filled to the brim
+        (61, "100"),
+        # Left out of this report: not an empty tank
+        (0, STATE_UNKNOWN),
+        (6, "10.0"),
+    ):
+        mock_api.push(DataSource.FUEL, fuel(liters, 0))
+        await hass.async_block_till_done()
+        assert hass.states.get(FUEL_LEVEL).state == expected, liters
+
+    attributes = hass.states.get(FUEL_LEVEL).attributes
+    assert attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert ATTR_DEVICE_CLASS not in attributes
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "amount_shown", "level_shown"),
+    [
+        (
+            parse_capabilities(
+                [{"vin": TEST_VIN, "engineType": engine_type, "fuelTankVolume": volume}]
+            ),
+            amount_shown,
+            level_shown,
+        )
+        for engine_type, volume, amount_shown, level_shown in (
+            ("PETROL", 60, True, True),
+            ("PETROL_HYBRID", 60, True, True),
+            # The table does not say how large the tank is
+            ("PETROL", 0, True, False),
+            ("PETROL", None, True, False),
+            ("ELECTRIC", 60, False, False),
+        )
+    ],
+)
+async def test_fuel_level_needs_the_size_of_the_tank(
+    hass: HomeAssistant,
+    mock_api: StreamHub,
+    mock_config_entry: MockConfigEntry,
+    amount_shown: bool,
+    level_shown: bool,
+) -> None:
+    """Without it there is only the amount in liters."""
+    await setup_integration(hass, mock_config_entry)
+    assert (hass.states.get("sensor.volvo_xc60_fuel_amount") is not None) is amount_shown
+    assert (hass.states.get(FUEL_LEVEL) is not None) is level_shown
+
+
+async def test_fuel_level_without_the_table(
+    hass: HomeAssistant,
+    mock_api: StreamHub,
+    mock_capabilities: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """If the table cannot be read this time, the sensor stays and is unknown."""
+    await setup_integration(hass, mock_config_entry)
+    mock_capabilities.side_effect = ServiceError("capability table: HTTP 500")
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_api.push(DataSource.FUEL, fuel(30, 400))
+    await hass.async_block_till_done()
+    assert entity_registry.async_get(FUEL_LEVEL) is not None
+    assert hass.states.get(FUEL_LEVEL).state == STATE_UNKNOWN
+    assert hass.states.get("sensor.volvo_xc60_fuel_amount").state == "30.0"
+
+
 async def test_pre_cleaning_status(
     hass: HomeAssistant, mock_api: StreamHub, mock_config_entry: MockConfigEntry
 ) -> None:
@@ -287,7 +385,7 @@ def test_end_time_sensors_stay_apart() -> None:
 
 def test_sensor_keys_are_unique_and_named() -> None:
     """Every sensor has its own key and a name in the translations."""
-    descriptions = (*SENSORS, READY_TO_UNLOCK_DESCRIPTION)
+    descriptions = (*SENSORS, FUEL_LEVEL_DESCRIPTION, READY_TO_UNLOCK_DESCRIPTION)
     keys = [description.key for description in descriptions]
     assert len(keys) == len(set(keys))
     names = json.loads(STRINGS.read_text(encoding="utf-8"))["entity"]["sensor"]

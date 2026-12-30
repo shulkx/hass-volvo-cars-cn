@@ -103,6 +103,13 @@
           "off": "未触发"
         }
       },
+      "in_use": {
+        "name": "车辆使用中",
+        "state": {
+          "on": "是",
+          "off": "否"
+        }
+      },
       "charger": {
         "name": "充电枪",
         "state": {
@@ -178,6 +185,9 @@
     "sensor": {
       "fuel_amount": {
         "name": "油量"
+      },
+      "fuel_level": {
+        "name": "油量百分比"
       },
       "distance_to_empty": {
         "name": "续航里程"

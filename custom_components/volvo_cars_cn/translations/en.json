@@ -103,6 +103,13 @@
           "off": "Not triggered"
         }
       },
+      "in_use": {
+        "name": "In use",
+        "state": {
+          "on": "Yes",
+          "off": "No"
+        }
+      },
       "charger": {
         "name": "Charging cable",
         "state": {
@@ -178,6 +185,9 @@
     "sensor": {
       "fuel_amount": {
         "name": "Fuel amount"
+      },
+      "fuel_level": {
+        "name": "Fuel level"
       },
       "distance_to_empty": {
         "name": "Distance to empty"

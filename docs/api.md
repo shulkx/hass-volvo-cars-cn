@@ -98,7 +98,7 @@
 | `services.vehiclestates.exterior.ExteriorService/GetExterior` | 中控锁 2（1 开 / 2 锁）；四门 3–6；四窗 7–10；引擎盖 11；尾门 12；油箱盖 13；天窗 14；防盗警报 15（1 正常 / 2 触发）；尾门锁 16（定义里有） | 车门车窗的取值：1 开、2 关、3 半开。实测车辆不发送油箱盖字段 |
 | `services.vehiclestates.fuel.FuelService/GetFuel` | 续航公里 2；平均油耗 3；油量 4；续航英里 5；自动清零的平均油耗 6（定义里有） | |
 | `services.vehiclestates.odometer.OdometerService/GetOdometer` | 总里程（米）2；小计里程 A/B 3/4；平均速度 5 | 字段 6–8 不发（定义里是自动清零的平均速度、充电后里程、充电后平均速度）。车上报时会推送（实测） |
-| `services.vehiclestates.availability.AvailabilityService/GetAvailability` | 在线状态 3；不可用原因 4；使用模式 5 | 没有字段 2。使用模式枚举：ABANDONED / INACTIVE / CONVENIENCE / ACTIVE / DRIVING / ENGINE_ON / ENGINE_OFF，实测熄火时为 7（ENGINE_OFF） |
+| `services.vehiclestates.availability.AvailabilityService/GetAvailability` | 在线状态 3；不可用原因 4；使用模式 5 | 没有字段 2。使用模式枚举：ABANDONED / INACTIVE / CONVENIENCE / ACTIVE / DRIVING / ENGINE_ON / ENGINE_OFF，实测熄火时为 7（ENGINE_OFF）。不可用原因：1 没有网络 / 2 省电模式 / 3 使用中 / 4 正在安装升级 / 5 被盗追踪 / 6 维修模式。实测点火后 1 秒内变成「使用中」，熄火后恢复在线；这期间照样能执行刷新指令 |
 | `services.vehiclestates.engineremotestart.EngineRemoteStartService/GetEngineRemoteStart` | 发动机运行状态 2（1 关 / 2 启动中 / 3 运行 / 4 停止中）；错误 3；开始 / 结束时间 4/5 | 错误取值 0–16，见下文「远程启动失败」。官方 App 只把 3 显示为「运行中」，其他都是「未运行」；错误只在车端状态时间后约 5 分钟内提示 |
 | `services.vehiclestates.precleaning.PreCleaningService/GetPreCleaning` | 运行状态 6（1 运行 / 2 关闭 / 3 等待）；启动原因 7（1 远程 / 2 车内手动）；开始 4；预计结束 5；剩余分钟 11；错误 13（1 一般错误 / 2 被中断）。定义里还有：上个周期完成 2、测量时间 3、上个周期有效 8 | 不发 AQI（9）和 PM2.5（10），实测也没发过 2、3、8。没有字段 12。从没运行过时数据为空；运行过一次以后，一直返回最后一个周期。用指令停止后错误为空（实测一次）；车端提前结束时错误为 2，并一直留在最后一个周期里。官方 App 只在状态时间后 30 秒内显示「运行中断」，之后显示「未运行」 |
 | `services.vehiclestates.health.HealthService/GetHealth` | 距保养小时 2、天数 3、公里 4；保养提醒 5；制动液 6、冷却液 7、机油 8；四轮胎压警告 9–12；玻璃水 13；灯光警告 14–28 和 30–37（没有 29）；12 V 电池警告 38；四轮胎压 kPa 39–42 | 实测车辆不发胎压 kPa、灯光警告、12 V 电池警告。天数不是每天更新。车上报时会推送（实测），集成用这个 |
@@ -273,7 +273,8 @@ Authorization: Bearer <token>
 - 平均电耗：`reportsAvgElectricConsumption`（手动）、`reportsAvgElectricConsumptionLastTrip`（自动）、`reportsAvgElectricConsumptionLastCharge`（上次充电后）。
 - `supportsParkingClimatization`：有没有远程空调。
 - `supportsChargingFunctions`：有没有充电设置。为 false 的车也可能有电量。
-- 一些数值，例如 `unlockDurationSeconds`（准备解锁的时长）、`fuelTankVolume`、`airPurificationFixedRuntimeMinutes`。
+- `fuelTankVolume`：油箱容积（升）。App 首页的油量条是剩余油量除以它。
+- 其他数值，例如 `unlockDurationSeconds`（准备解锁的时长）、`airPurificationFixedRuntimeMinutes`。
 - 响应带 `ETag`，可以用 `If-None-Match` 查询有没有变化。
 
 令牌无效时回 HTTP 401（行车日志也一样）。
